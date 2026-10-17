@@ -256,14 +256,14 @@ function updateTauriConfig(version) {
   writeFileSync(tauriConfigPath, `${JSON.stringify(tauriConfig, null, 2)}\n`, 'utf8')
 }
 
-function updateVersionFiles(version) {
+export function updateVersionFiles(version) {
   updatePackageJson(version)
   updateCargoToml(version)
   updateTauriConfig(version)
   const lockPath = resolve('src-tauri/Cargo.lock')
   const lock = readFileSync(lockPath, 'utf8')
   // Only the workspace package changes; no dependency resolution during a bump.
-  const exact = lock.replace(/(\[\[package\]\]\nname = "r2browser"\nversion = ")[^"]+"/, `$1${version}"`)
+  const exact = lock.replace(/(\[\[package\]\]\r?\nname = "r2browser"\r?\nversion = ")[^"]+"/, `$1${version}"`)
   if (exact === lock) throw new Error('Could not update the workspace package in Cargo.lock')
   writeFileSync(lockPath, exact)
   validateVersions(version)

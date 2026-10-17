@@ -75,6 +75,7 @@ src-tauri/
 - `components/welcome`: profile、bucket、session 表单和列表。
 - `components/file-explorer`: 文件列表、虚拟列表、右键菜单、搜索过滤、排序控制。
 - `components/dialogs`: 上传、预览、重命名、删除、设置、CORS、冲突处理等 modal。
+- 设置中的项目链接通过固定目标的 `open_project_website` Rust command 打开；前端不能传入任意 URL，不增加通用 shell 权限。
 
 ## 文件列表数据流
 
@@ -93,7 +94,8 @@ FileManagerPage
 - `common_prefixes` 转换为 folder item。
 - `objects` 转换为 file item。
 - `.folder` 占位对象过滤。
-- 合并分页结果时以 key 去重。
+- 合并分页结果时以 key 去重；逐页发布结果，拒绝缺失或重复 continuation token，过期请求不得更新当前目录。
+- 大列表和网格都虚拟渲染，选择结果缓存；组件订阅所需 Zustand 字段，任务进度不触发整个页面重绘。
 
 ## 上传数据流
 
@@ -110,9 +112,11 @@ DOM/Tauri file drop or upload dialog
 
 注意：
 
-- OS 路径上传走 Tauri fs 或后端文件路径，不要把完整路径写入普通日志。
+- OS 路径上传统一走后端文件流（包括 S3），不经 Webview 全量读取或浏览器 CORS；不要把完整路径写入普通日志。
 - Browser `File` 上传使用 `browser://` 标记路径，必要时读入 bytes 后调用后端。
-- multipart 进度需要持久化 `upload_id`、part number、completed parts、uploaded size。
+- `task-limiter` 按用户偏好限制上传/下载并发；新任务与恢复任务使用同一队列，失败必须释放槽位。
+- 原生路径上传拒绝覆盖同名目标；需覆盖时使用上传对话框处理冲突。
+- multipart 进度持久化 `upload_id`、part number、completed parts、uploaded size 和源文件长度/mtime；恢复及完成前校验源文件，拒绝混合不同版本。
 - 原生传输由 `aws_s3_client` 直接保存 checkpoint，再发送窗口范围的进度事件；前端只更新展示。浏览器 XHR 上传仍由前端保存进度。
 
 ## 下载数据流
@@ -128,7 +132,7 @@ FileContextMenu / toolbar
 
 下载恢复规则：
 
-- 恢复时从本地长度与持久化进度的较小值继续 range request；后端截断未确认尾部，校验 range 长度并用 ETag 防止同次下载混入变化后的对象。
+- 恢复时从本地长度与持久化进度的较小值继续 range request；后端截断未确认尾部，校验 range 长度并用持久化 ETag 防止跨进程恢复混入变化后的对象；旧任务没有 ETag 时拒绝部分续传。
 - 新下载使用 create；恢复下载以可写模式打开，校验和截断后 seek 到续传位置，避免 Windows 的仅追加句柄无法截断文件。
 - 任务取消和暂停在 `transfer_control` 中按 task id 和 generation 管理。
 - `TaskTransferGuard` 防止重复执行及同一本地路径并发写入，离开作用域后释放 generation；`TaskStoreState` 保存窗口归属，关闭前检查任务，销毁后释放 owner。
@@ -158,7 +162,8 @@ FileContextMenu / toolbar
 
 ### `src-tauri/src/storage`
 
-- `secure_storage.rs`: 加密 JSON 存储，带进程内文件锁和原子写入。
+- `secure_storage.rs`: 加密 JSON 存储，进程内锁覆盖读改写；批量读取使用同一快照。仅 NotFound 表示空存储，损坏文件报错并保留。
+- `atomic_write.rs`: 同目录临时文件、sync 和原子替换；替换失败不删除旧文件。
 - `session_store.rs`: session 元数据和 encrypted config。
 - `profile_store.rs`: Cloudflare profile。
 - `task_store.rs`: 上传/下载任务持久化。
@@ -196,4 +201,13 @@ FileContextMenu / toolbar
 - `scripts/merge-updater-manifest.mjs`: 合并并要求四个平台齐全。
 - `scripts/publish-release.mjs`: minisign 验签、SHA256SUMS、draft 上传验证、公开版本 Release 与单调推进渠道。
 - `docs/releases.md`: secrets、首发与升级验收。workflow 固定标签 commit，所有发布串行；机器指针始终 prerelease 且不是 Latest。
-- 前端编译注入 `__APP_VERSION__` 决定默认更新渠道；hook 防止过期检查、重复安装与安装完成状态丢失。公共标题栏设置与页面设置均使用 App 中同一更新器实例。
+- 前端编译注入 `__APP_VERSION__` 决定默认更新渠道；hook 防止过期检查、重复安装与安装完成状态丢失。公共标题栏设置使用 App 中的更新器实例。
+
+## 传输与持久化一致性
+
+- 跨会话复制直接桥接 SDK 响应流；超过 5 GiB 使用目标 multipart，不把对象整体读入内存。每段读取绑定源 ETag，移动仅条件删除原版本。
+- 目标写入使用不存在条件，R2 小对象服务端复制使用其 `cf-copy-destination-if-none-match` 扩展；R2 大对象采用条件 GET 流式中转，避免不支持源条件的 UploadPartCopy。
+- 本地/iCloud 切换先迁移再保存偏好，成功后递增存储 generation，旧 store 拒绝读写；不将一套存储的密文与另一套密钥补齐混用。进程内互斥不能替代 iCloud 多设备冲突解决。
+- 日志使用有界队列和滚动文件数量上限；main 持有 worker guards，正常退出刷新，不通过泄漏 guard 维持后台线程。
+
+第二轮审查补充：传输 admission 通过 `TransferRequest` 与持久化 TaskType 核对连接/key/路径/方向，检查任务状态及安装互斥后才生成 lease；任务删除持有相同 store 锁。Failed 任务纳入恢复；未知读取错误保留窗口保护。偏好 merge 使用字段白名单和类型/范围校验。文件操作弹窗核对连接、目录和配置 revision；新建目录撤销仅删除 `.folder`。下载验证 HTTP range headers 并限制实际读取字节数。

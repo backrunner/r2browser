@@ -56,6 +56,8 @@ pnpm run check
 pnpm run build
 cd src-tauri && cargo check
 cd src-tauri && cargo test --no-run
+pnpm run test
+cd src-tauri && cargo test
 git diff --check
 ```
 
@@ -68,6 +70,7 @@ cd src-tauri && cargo update --verbose
 ```
 
 `cargo update --verbose` 可能显示被上游约束的 transitive 旧版本；这不是失败，但需要在总结里说明。
+TypeScript 保持最新 6.x，`pnpm outdated` 仅提示其 7.x 版本属于预期；本地与 CI 使用 `packageManager` 指定的 pnpm，并验证 `pnpm install --frozen-lockfile`。
 
 ## Staging 规则
 

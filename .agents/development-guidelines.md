@@ -3,7 +3,7 @@
 ## 工具链
 
 - Node.js：CI 使用 Node 24；本地可使用更新版本。
-- pnpm：12。
+- pnpm：12.14.0，由 `package.json` 的 `packageManager` 统一本地与 CI 版本。
 - CI 和发布矩阵统一使用 Bash（Windows 使用 Git Bash），避免 PowerShell 的 pnpm shim 静默退出；检查日志必须包含实际脚本输出。
 - Rust：MSRV 1.94.1，由 AWS SDK 直接依赖要求决定。
 - Tauri：2.x。
@@ -39,6 +39,7 @@ cd src-tauri && cargo test --no-run
    - 受影响的源码和 Tauri schema
 4. 跑 `pnpm outdated --format json` 和 `pnpm peers check`。
 5. 发生 major bump 时，按编译/lint 暴露的问题适配源码，不用 suppress 掩盖真正的 breaking change。
+6. TypeScript 保持最新 6.x（当前 6.0.3），不随 `--latest` 升级到 7.x；`pnpm outdated` 仅此项过期属于预期。
 
 ## TypeScript/React 规范
 
@@ -54,7 +55,7 @@ cd src-tauri && cargo test --no-run
 - command 层负责参数转换和错误字符串化，业务错误留在 `StorageError`。
 - 使用 `?` 和 typed errors，避免新增 `unwrap`/`expect`。已有锁 poisoning 场景优先使用 `unwrap_or_else(|e| e.into_inner())`。
 - S3 批量删除必须按 1000 条上限分批。
-- 大文件复制必须走 multipart copy，遵守 5 MiB part 下限和 10,000 parts 上限。
+- 大文件复制必须走 multipart copy 或条件 GET + multipart 流式中转（R2），遵守 5 MiB part 下限和 10,000 parts 上限。
 - 新增持久化写入时使用原子写入或明确说明为什么不需要。
 
 ## UI 规范
@@ -108,3 +109,5 @@ git diff --check
 - 改动工具链、CI、验证命令时更新 `.agents/development-guidelines.md` 和 `.agents/git-rules.md`。
 
 发布工作流和脚本改动需要运行 `actionlint`、`pnpm run test`，并使用 `release --dry-run` 验证不会产生发布副作用。发布规则详见 `docs/releases.md`。安全审查使用 `pnpm audit --prod` 与 `cargo audit`，已知未解决项必须记录于 SECURITY.md，不以构建通过代替安全验收。默认 S3 HTTPS client 使用当前 SDK 的 `default-https-client`；不要重新启用引入旧 hyper/rustls 的 `rustls` 特性。
+
+工程回归包含队列并发调整、预览实际字节限制、分页和会话竞态、脚本失败退出、原子写入、密钥初始化与迁移、断点源文件一致性以及真实 SDK 对本地 HTTP fixture 的条件请求。浏览器 10,000 条合成对象验证只能证明 UI 路径可用，不能作为远端存储吞吐或原生 Webview 性能认证。

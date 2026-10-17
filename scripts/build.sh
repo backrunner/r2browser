@@ -4,7 +4,7 @@
 # R2 Browser Build Script for Unix/macOS
 # ========================================
 
-set -e
+set -euo pipefail
 
 # Default options
 BUILD_MODE="release"
@@ -39,7 +39,7 @@ show_help() {
     echo "  ./build.sh --clean              Clean build"
     echo "  ./build.sh --skip-checks        Fast build without checks"
     echo "  ./build.sh --no-sign            Build without signing"
-    exit 0
+    exit "${1:-0}"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -69,7 +69,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         *)
             echo -e "${RED}Unknown option: $1${NC}"
-            show_help
+            show_help 1
             ;;
     esac
 done
@@ -84,11 +84,11 @@ echo ""
 # Check for signing key
 KEY_PATH="$HOME/.tauri/r2browser.key"
 if [ $NO_SIGN -eq 0 ]; then
-    if [ -f "$KEY_PATH" ] && [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+    if [ -f "$KEY_PATH" ] && [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
         echo -e "${CYAN}[*] Loading signing key from: $KEY_PATH${NC}"
         export TAURI_SIGNING_PRIVATE_KEY=$(cat "$KEY_PATH")
         echo -e "${GREEN}[*] Signing key loaded${NC}"
-    elif [ ! -f "$KEY_PATH" ] && [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+    elif [ ! -f "$KEY_PATH" ] && [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
         echo -e "${YELLOW}[!] WARNING: No signing key found. Building without code signing.${NC}"
         echo -e "${YELLOW}    Run 'pnpm run setup-signing' to generate signing keys.${NC}"
         echo ""
@@ -128,7 +128,7 @@ if [ $SKIP_DEPS -eq 1 ]; then
     echo -e "${BLUE}[3/7]${NC} Skipping dependency installation"
 else
     echo -e "${BLUE}[3/7]${NC} Installing Node.js dependencies..."
-    pnpm install
+    pnpm install --frozen-lockfile
 fi
 
 # Type checking
@@ -144,20 +144,21 @@ if [ $SKIP_CHECKS -eq 1 ]; then
     echo -e "${BLUE}[5/7]${NC} Skipping linting"
 else
     echo -e "${BLUE}[5/7]${NC} Running linter..."
-    pnpm run lint || echo -e "${YELLOW}WARNING: Linting issues found, continuing build...${NC}"
+    pnpm run lint
 fi
 
 # Build frontend
 echo -e "${BLUE}[6/7]${NC} Building frontend..."
-pnpm run build
+# Tauri runs the frontend build through beforeBuildCommand.
 
 # Build Tauri application
 echo -e "${BLUE}[7/7]${NC} Building Tauri application..."
-if [ "$BUILD_MODE" = "debug" ]; then
-    pnpm tauri build --debug
-else
-    pnpm tauri build
+TAURI_BUILD_ARGS=(tauri build)
+if [ "$BUILD_MODE" = "debug" ]; then TAURI_BUILD_ARGS+=(--debug); fi
+if [ "$NO_SIGN" -eq 1 ]; then
+    TAURI_BUILD_ARGS+=(--no-sign --config '{"bundle":{"createUpdaterArtifacts":false}}')
 fi
+pnpm "${TAURI_BUILD_ARGS[@]}" -- --locked
 
 echo ""
 echo "========================================"

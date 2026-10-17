@@ -82,7 +82,7 @@ if ($SkipDeps) {
     Write-Host "[3/7] Skipping dependency installation" -ForegroundColor Blue
 } else {
     Write-Host "[3/7] Installing Node.js dependencies..." -ForegroundColor Blue
-    pnpm install
+    pnpm install --frozen-lockfile
     if ($LASTEXITCODE -ne 0) {
         Write-Host "ERROR: Failed to install dependencies" -ForegroundColor Red
         exit 1
@@ -108,25 +108,22 @@ if ($SkipChecks) {
     Write-Host "[5/7] Running linter..." -ForegroundColor Blue
     pnpm run lint
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "WARNING: Linting issues found, continuing build..." -ForegroundColor Yellow
+        Write-Host "ERROR: Lint failed" -ForegroundColor Red
+        exit 1
     }
 }
 
 # Build frontend
 Write-Host "[6/7] Building frontend..." -ForegroundColor Blue
-pnpm run build
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "ERROR: Frontend build failed" -ForegroundColor Red
-    exit 1
-}
+# Tauri runs the frontend build through beforeBuildCommand.
 
 # Build Tauri application
 Write-Host "[7/7] Building Tauri application..." -ForegroundColor Blue
-if ($Debug) {
-    pnpm tauri build --debug
-} else {
-    pnpm tauri build
-}
+$TauriBuildArguments = @('tauri', 'build')
+if ($Debug) { $TauriBuildArguments += '--debug' }
+if ($NoSign) { $TauriBuildArguments += @('--no-sign', '--config', '{"bundle":{"createUpdaterArtifacts":false}}') }
+$TauriBuildArguments += @('--', '--locked')
+& pnpm @TauriBuildArguments
 if ($LASTEXITCODE -ne 0) {
     Write-Host "ERROR: Tauri build failed" -ForegroundColor Red
     exit 1

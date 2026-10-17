@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { compareVersions, releaseMetadata, TARGETS, validateManifest, validateVersions } from '../scripts/release-utils.mjs'
@@ -9,6 +9,25 @@ import { computeNextVersion } from '../scripts/release.mjs'
 
 const root = resolve(import.meta.dirname, '..')
 const fixture = t => { const dir = mkdtempSync(join(tmpdir(), 'r2browser-release-test-')); t.after(() => rmSync(dir, { recursive: true, force: true })); return dir }
+
+test('Unix build stops on lint failure and forwards unsigned locked build arguments', { skip: process.platform === 'win32' }, t => {
+  const dir = fixture(t)
+  const log = join(dir, 'calls')
+  const pnpm = join(dir, 'pnpm')
+  writeFileSync(pnpm, '#!/bin/bash\nprintf "%s\\n" "$*" >> "$BUILD_TEST_LOG"\nif [[ "$*" == "run lint" ]]; then exit "${BUILD_TEST_LINT_STATUS:-0}"; fi\n')
+  chmodSync(pnpm, 0o755)
+  const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, BUILD_TEST_LOG: log, BUILD_TEST_LINT_STATUS: '7' }
+  const build = (...args) => spawnSync('bash', [join(root, 'scripts/build.sh'), '--no-sign', '--skip-deps', ...args], { cwd: root, env, encoding: 'utf8' })
+  assert.equal(build().status, 7)
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /tauri build/)
+  env.BUILD_TEST_LINT_STATUS = '0'
+  writeFileSync(log, '')
+  assert.equal(build('--debug').status, 0)
+  assert.match(readFileSync(log, 'utf8'), /tauri build --debug --no-sign --config .*createUpdaterArtifacts.*false.* -- --locked/)
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /run build/)
+  assert.notEqual(build('--unknown').status, 0)
+  assert.equal(build('--help').status, 0)
+})
 
 test('only stable and beta semver tags are accepted', () => {
   assert.equal(releaseMetadata('v1.2.3').channel, 'stable')
@@ -90,4 +109,18 @@ test('version validation accepts Windows CRLF Cargo.lock files', t => {
   writeFileSync(join(dir, 'src-tauri/Cargo.toml'), '[package]\r\nname = "r2browser"\r\nversion = "1.0.0"\r\n')
   writeFileSync(join(dir, 'src-tauri/Cargo.lock'), 'version = 4\r\n\r\n[[package]]\r\nname = "r2browser"\r\nversion = "1.0.0"\r\n')
   validateVersions('1.0.0', dir)
+})
+
+test('manual version bump handles beta and CRLF without creating commits or tags', t => {
+  const dir = fixture(t)
+  mkdirSync(join(dir, 'src-tauri'))
+  cpSync(join(root, 'scripts'), join(dir, 'scripts'), { recursive: true })
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '1.0.0-beta.1', type: 'module' }))
+  writeFileSync(join(dir, 'src-tauri/tauri.conf.json'), JSON.stringify({ version: '1.0.0-beta.1' }))
+  writeFileSync(join(dir, 'src-tauri/Cargo.toml'), '[package]\r\nname = "r2browser"\r\nversion = "1.0.0-beta.1"\r\n')
+  writeFileSync(join(dir, 'src-tauri/Cargo.lock'), 'version = 4\r\n\r\n[[package]]\r\nname = "r2browser"\r\nversion = "1.0.0-beta.1"\r\n')
+  execFileSync(process.execPath, ['scripts/bump-version.js', 'patch', '--dry-run'], { cwd: dir })
+  validateVersions('1.0.0-beta.1', dir)
+  execFileSync(process.execPath, ['scripts/bump-version.js', 'patch'], { cwd: dir })
+  validateVersions('1.0.1', dir)
 })

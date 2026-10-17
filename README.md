@@ -73,7 +73,7 @@ The main window checks after startup. You can also check manually. Downloads and
 
 ## Development
 
-Requires **Node.js 24.11+**, **pnpm 12.3.4**, **Rust 1.94.1+** and the [Tauri 2 platform prerequisites](https://v2.tauri.app/start/prerequisites/).
+Requires **Node.js 24.11+**, **pnpm 12.14.0**, **Rust 1.94.1+** and the [Tauri 2 platform prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 git clone https://github.com/backrunner/r2browser.git
@@ -97,9 +97,10 @@ Built with React 19, TypeScript 6, Vite 8, UnoCSS, Radix, Zustand, Tauri 2 and t
 
 ## Known limitations
 
-- Cross-connection copies buffer the object in memory. Avoid multi-GB copies between connections until streaming multipart transfer is implemented.
-- Downloads resumed after an app restart do not yet persist the original object's ETag; restart the download if the remote object changed while paused.
-- Large directory pagination and grid rendering still need optimization. List mode uses virtual scrolling, but real 10,000-object performance has not been certified.
+- Cross-connection copies stream through the backend, with multipart for large objects. Conditional-write support and real multi-GB behavior still require acceptance testing against each storage provider.
+- Downloads persist the original ETag across restarts. Legacy partial tasks without an ETag must restart; changed upload sources also require a restart.
+- List and grid views use virtual scrolling, with incremental pagination. Browser checks covered 10,000 synthetic objects; native Webview performance against real buckets has not been certified.
+- Native path drops reject existing destination names. Use the upload dialog for overwrite/skip/rename choices.
 - Native multi-window dragging, installer upgrades and real R2/S3 transfers need macOS/Windows acceptance testing. Linux runtime coverage is more limited.
 - Local encryption does not protect against a compromised OS account. iCloud-backed storage can include both encrypted records and their keys. Review [SECURITY.md](SECURITY.md) before enabling sync.
 
