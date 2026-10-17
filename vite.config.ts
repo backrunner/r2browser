@@ -31,6 +31,11 @@ export default defineConfig(() => ({
       },
     ],
   },
+  // Keep this asset import out of Vite's dependency prebundling so dev mode
+  // preserves the worker URL export, just like the production build.
+  optimizeDeps: {
+    exclude: ['pdfjs-worker?url'],
+  },
   build: {
     rollupOptions: {
       output: {

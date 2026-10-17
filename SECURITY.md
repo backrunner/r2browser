@@ -22,10 +22,12 @@ Updates are downloaded from the repository's GitHub Releases and verified with t
 
 Updater plugin commands are not exposed directly to webviews. Rust application commands mediate update operations, validate version/channel, and block installation while transfers are active in any window. The app has broad home-directory filesystem access for user-selected uploads/downloads. Content Security Policy is not yet enabled; hardening this boundary and testing all preview types remains a pre-stable task.
 
-## Dependency review (2026-09-07)
+## Dependency review (2026-10-18)
 
 The npm production audit found no advisories. Removing the AWS SDK's legacy TLS feature eliminated the old `h2` and `rustls-webpki` advisory paths without changing credential storage formats.
 
-`rsa` remains affected by [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html), with no patched version listed at review time. Its private-key operations here are for local configuration decryption, not a network decryption service. This limits remote exploitability but does not resolve the underlying side channel. Revisit before exposing any decryption operation to untrusted remote callers.
+`rsa` 0.10.0-rc.19 remains affected by [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html), with no patched version listed at review time. Its private-key operations here are for local configuration decryption, not a network decryption service. This limits remote exploitability but does not resolve the underlying side channel. Revisit before exposing any decryption operation to untrusted remote callers.
 
-The Tauri Linux dependency tree also has GTK maintenance notices and [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html) for `glib::VariantStrIter`. These are upstream constraints and remain open. Run `cargo audit` and `pnpm audit --prod` again before each release; a successful compile does not mean a clean security audit.
+The Tauri Linux dependency tree retains [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html) for `glib::VariantStrIter` and the `proc-macro-error` maintenance notice. These are upstream constraints and remain open. Run `cargo audit` and `pnpm audit --prod` again before each release; a successful compile does not mean a clean security audit.
+
+On Windows, `tauri-plugin-updater` 2.14.0 requires `zip` 4.6.1, affected by [RUSTSEC-2026-0367](https://rustsec.org/advisories/RUSTSEC-2026-0367.html), [RUSTSEC-2026-0368](https://rustsec.org/advisories/RUSTSEC-2026-0368.html), and [RUSTSEC-2026-0369](https://rustsec.org/advisories/RUSTSEC-2026-0369.html). The audit lists fixes in `zip` >=9.0.0, outside the upstream dependency constraint. These concern permission and symlink handling during ZIP extraction. Signed update archives reduce exposure to untrusted input but do not fix the dependency. Reassess these upstream constraints before the next release; no advisory is suppressed.

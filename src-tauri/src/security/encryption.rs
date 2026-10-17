@@ -83,11 +83,11 @@ impl EncryptionService {
             .context("Failed to decrypt AES key with RSA")?;
 
         // Create AES cipher
-        let key = Key::<Aes256Gcm>::try_from(aes_key.as_slice())
-            .context("Invalid AES key length")?;
+        let key =
+            Key::<Aes256Gcm>::try_from(aes_key.as_slice()).context("Invalid AES key length")?;
         let cipher = Aes256Gcm::new(&key);
-        let nonce = Nonce::<Aes256Gcm>::try_from(nonce.as_slice())
-            .context("Invalid AES nonce length")?;
+        let nonce =
+            Nonce::<Aes256Gcm>::try_from(nonce.as_slice()).context("Invalid AES nonce length")?;
 
         // Decrypt data with AES
         let plaintext = cipher
@@ -112,5 +112,52 @@ impl EncryptionService {
         let result =
             serde_json::from_slice(&decrypted_data).context("Failed to deserialize JSON data")?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pkcs8::DecodePrivateKey;
+
+    #[derive(Deserialize)]
+    struct LegacyFixture {
+        private_key_pem: String,
+        plaintext: String,
+        encrypted_data: EncryptedData,
+    }
+
+    fn fixture() -> Result<(EncryptionService, LegacyFixture)> {
+        // An independently generated record verifies the persisted format, rather
+        // than only checking that the current encrypt/decrypt methods agree.
+        let fixture: LegacyFixture =
+            serde_json::from_str(include_str!("fixtures/legacy-encrypted-data.json"))?;
+        let private_key = RsaPrivateKey::from_pkcs8_pem(&fixture.private_key_pem)?;
+        let public_key = RsaPublicKey::from(&private_key);
+        Ok((EncryptionService::new(public_key, private_key), fixture))
+    }
+
+    #[test]
+    fn decrypts_existing_storage_format() -> Result<()> {
+        let (service, fixture) = fixture()?;
+        assert_eq!(
+            service.decrypt(&fixture.encrypted_data)?,
+            fixture.plaintext.as_bytes()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn encrypted_json_round_trips_and_rejects_tampering() -> Result<()> {
+        let (service, _) = fixture()?;
+        let data = serde_json::json!({ "synthetic": true, "name": "测试连接" });
+        let mut encrypted = service.encrypt_json(&data)?;
+        assert_eq!(service.decrypt_json::<serde_json::Value>(&encrypted)?, data);
+
+        let mut ciphertext = BASE64.decode(&encrypted.ciphertext)?;
+        ciphertext[0] ^= 1;
+        encrypted.ciphertext = BASE64.encode(ciphertext);
+        assert!(service.decrypt(&encrypted).is_err());
+        Ok(())
     }
 }

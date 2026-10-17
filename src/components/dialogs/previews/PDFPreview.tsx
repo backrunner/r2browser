@@ -3,6 +3,8 @@ import { Document, Page, pdfjs } from 'react-pdf'
 import { Icons } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import pdfWorkerUrl from 'pdfjs-worker?url'
+import 'react-pdf/dist/Page/TextLayer.css'
+import 'react-pdf/dist/Page/AnnotationLayer.css'
 import '@/styles/pdf-preview.css'
 
 // Configure PDF.js worker
@@ -53,7 +55,7 @@ export function PDFPreview({ url }: PDFPreviewProps) {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-full min-h-[400px]">
+      <div className="flex items-center justify-center h-full min-h-0">
         <div className="text-center">
           <Icons.error className="h-12 w-12 mx-auto mb-2 text-destructive" />
           <p className="text-sm text-muted-foreground">{error}</p>
@@ -63,9 +65,9 @@ export function PDFPreview({ url }: PDFPreviewProps) {
   }
 
   return (
-    <div className="relative h-full min-h-[400px] bg-muted/20 rounded-lg overflow-hidden">
+    <div className="relative h-full min-h-0 bg-muted/20 rounded-lg overflow-hidden flex flex-col border">
       {/* Controls */}
-      <div className="absolute top-4 left-1/2 transform -translate-x-1/2 z-10 flex items-center gap-2 bg-background/90 px-4 py-2 rounded-md shadow-lg">
+      <div className="flex flex-wrap shrink-0 items-center justify-center gap-1 bg-background px-3 py-2 border-b">
         {/* Page Navigation */}
         <Button
           size="sm"
@@ -134,7 +136,7 @@ export function PDFPreview({ url }: PDFPreviewProps) {
       </div>
 
       {/* PDF Document */}
-      <div className="h-full overflow-auto flex items-start justify-center p-6 pt-20">
+      <div className="flex-1 min-h-0 overflow-auto p-4">
         {isLoading && (
           <div className="flex items-center justify-center">
             <Icons.loading className="h-8 w-8 animate-spin" />
@@ -142,6 +144,7 @@ export function PDFPreview({ url }: PDFPreviewProps) {
         )}
 
         <Document
+          suspense={false}
           file={url}
           onLoadSuccess={onDocumentLoadSuccess}
           onLoadError={onDocumentLoadError}
@@ -159,7 +162,7 @@ export function PDFPreview({ url }: PDFPreviewProps) {
                 <Icons.loading className="h-6 w-6 animate-spin" />
               </div>
             }
-            className="shadow-lg"
+            className="w-fit mx-auto shadow-sm"
           />
         </Document>
       </div>
