@@ -31,7 +31,7 @@ use std::sync::Mutex;
 use tauri::Emitter; // for window.emit
 use tauri::Manager; // for webview_windows
 use tauri::State;
-use tracing::{debug, error, info};
+use tracing::{debug, info};
 
 // Application state
 type AppState = Mutex<Option<SessionStore>>;
@@ -47,23 +47,10 @@ type ServiceCache = Mutex<HashMap<String, (StorageConfig, StorageService)>>;
 async fn initialize_app() -> Result<String, String> {
     info!("Initializing R2 Browser application");
 
-    // Test key manager initialization
-    match KeyManager::new() {
-        Ok(key_manager) => match key_manager.get_or_create_key_pair() {
-            Ok(_) => {
-                info!("Encryption system initialized successfully");
-                Ok("Application initialized successfully".to_string())
-            }
-            Err(e) => {
-                error!("Failed to initialize encryption");
-                Err(format!("Failed to initialize encryption: {}", e))
-            }
-        },
-        Err(e) => {
-            error!("Failed to initialize key manager");
-            Err(format!("Failed to initialize key manager: {}", e))
-        }
-    }
+    // Use the same storage admission lock as all stores and backend switches.
+    storage::SecureStorage::new()
+        .map(|_| "Application initialized successfully".to_string())
+        .map_err(|error| format!("Failed to initialize encryption: {error}"))
 }
 
 /// Save a session configuration
@@ -82,7 +69,10 @@ async fn save_session(
         .save_session(&session_id, config)
         .map_err(|e| e.to_string())?;
 
-    service_cache.lock().unwrap().remove(&session_id);
+    service_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&session_id);
     let _ = app.emit("sessions-changed", ());
     Ok(())
 }
@@ -155,7 +145,10 @@ async fn delete_session(
         .delete_session(&session_id)
         .map_err(|e| e.to_string())?;
 
-    service_cache.lock().unwrap().remove(&session_id);
+    service_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&session_id);
     let _ = app.emit("sessions-changed", ());
     Ok(())
 }
@@ -275,7 +268,16 @@ async fn upload_object_with_progress(
     task_id: String,
 ) -> Result<(), String> {
     debug!("Uploading (progress) object");
-    let transfer = task_store.begin_transfer(&task_id, window.label(), None)?;
+    let transfer = task_store.begin_transfer(
+        &task_id,
+        window.label(),
+        TransferRequest {
+            session_id: &session_id,
+            key: &key,
+            local_path: &file_path,
+            download: false,
+        },
+    )?;
     let transfer_generation = transfer.generation;
 
     let service = get_or_create_storage_service(&app_state, &service_cache, &session_id).await?;
@@ -328,7 +330,16 @@ async fn download_object_with_progress(
     resume_from: Option<u64>,
 ) -> Result<(), String> {
     debug!("Downloading (progress) object");
-    let transfer = task_store.begin_transfer(&task_id, window.label(), Some(&save_path))?;
+    let transfer = task_store.begin_transfer(
+        &task_id,
+        window.label(),
+        TransferRequest {
+            session_id: &session_id,
+            key: &key,
+            local_path: &save_path,
+            download: true,
+        },
+    )?;
     let transfer_generation = transfer.generation;
 
     let service = get_or_create_storage_service(&app_state, &service_cache, &session_id).await?;
@@ -419,36 +430,10 @@ async fn transfer_object_between_sessions(
     let target_service =
         get_or_create_storage_service(&app_state, &service_cache, &target_session_id).await?;
 
-    if target_service
-        .object_exists(&target_key)
+    source_service
+        .transfer_to(&target_service, &source_key, &target_key, delete_source)
         .await
-        .map_err(|e| e.to_string())?
-    {
-        return Err(format!("Destination object already exists: {}", target_key));
-    }
-
-    let metadata = source_service
-        .get_object_metadata(&source_key)
-        .await
-        .map_err(|e| e.to_string())?;
-    let data = source_service
-        .get_object(&source_key)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    target_service
-        .put_object(&target_key, data, metadata.content_type.as_deref())
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if delete_source {
-        source_service
-            .delete_object(&source_key)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-
-    Ok(())
+        .map_err(|error| error.to_string())
 }
 
 /// Get object metadata
@@ -594,7 +579,16 @@ async fn resume_multipart_upload(
     task_id: String,
 ) -> Result<(), String> {
     debug!("Resuming multipart upload");
-    let transfer = task_store.begin_transfer(&task_id, window.label(), None)?;
+    let transfer = task_store.begin_transfer(
+        &task_id,
+        window.label(),
+        TransferRequest {
+            session_id: &session_id,
+            key: &key,
+            local_path: &local_path,
+            download: false,
+        },
+    )?;
     let transfer_generation = transfer.generation;
 
     let service = get_or_create_storage_service(&app_state, &service_cache, &session_id).await?;
@@ -654,7 +648,7 @@ fn set_storage_sync_enabled(
         return Err("Wait for active transfers and updates before changing storage sync.".into());
     }
     let task_stats = {
-        let task_store = task_store_state.0.lock().unwrap();
+        let task_store = task_store_state.0.lock().unwrap_or_else(|e| e.into_inner());
         task_store
             .get_task_stats(None)
             .map_err(|e| format!("Failed to inspect active transfers: {}", e))?
@@ -669,11 +663,16 @@ fn set_storage_sync_enabled(
 
     let status = KeyManager::set_icloud_sync_enabled(enabled).map_err(|e| e.to_string())?;
 
-    *app_state.lock().unwrap() = None;
-    *profile_store_state.lock().unwrap() = None;
-    service_cache.lock().unwrap().clear();
+    *app_state.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *profile_store_state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
+    service_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
 
-    let mut task_store = task_store_state.0.lock().unwrap();
+    let mut task_store = task_store_state.0.lock().unwrap_or_else(|e| e.into_inner());
     *task_store = TaskStore::new().map_err(|e| {
         format!(
             "Failed to reload task store after updating storage sync: {}",
@@ -703,7 +702,7 @@ fn set_storage_sync_enabled(
 async fn get_or_create_session_store(
     app_state: &State<'_, AppState>,
 ) -> Result<SessionStore, String> {
-    let mut state = app_state.lock().unwrap();
+    let mut state = app_state.lock().unwrap_or_else(|e| e.into_inner());
 
     if state.is_none() {
         info!("Creating singleton session store instance");
@@ -714,7 +713,10 @@ async fn get_or_create_session_store(
 
     // SessionStore is cheap to clone as it only contains a SecureStorage with a PathBuf and keys
     // Both SessionStore and SecureStorage use immutable RSA keys, so cloning is safe
-    Ok(state.as_ref().unwrap().clone())
+    state
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "Session store unavailable".into())
 }
 
 /// Get session configuration by ID (uses global singleton SessionStore)
@@ -724,14 +726,10 @@ async fn get_session_config_from_store(
 ) -> Result<StorageConfig, String> {
     let session_store = get_or_create_session_store(app_state).await?;
 
-    let sessions = session_store
-        .get_sessions()
-        .map_err(|e| format!("Failed to get sessions: {}", e))?;
-
-    sessions
-        .get(session_id)
-        .cloned()
-        .ok_or_else(|| format!("Session not found: {}", session_id))
+    session_store
+        .get_session_data(session_id)
+        .map(|session| session.config)
+        .map_err(|e| e.to_string())
 }
 
 /// Get or create cached storage service for a session
@@ -743,7 +741,7 @@ async fn get_or_create_storage_service(
     let config = get_session_config_from_store(app_state, session_id).await?;
     // A concurrently created client must never restore an invalidated configuration.
     {
-        let cache = service_cache.lock().unwrap();
+        let cache = service_cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((cached_config, service)) = cache.get(session_id) {
             if cached_config == &config {
                 return Ok(service.clone());
@@ -759,7 +757,7 @@ async fn get_or_create_storage_service(
 
     // Cache it
     {
-        let mut cache = service_cache.lock().unwrap();
+        let mut cache = service_cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(session_id.to_string(), (config, service.clone()));
         debug!("Cached storage service for session");
     }
@@ -768,23 +766,19 @@ async fn get_or_create_storage_service(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Initialize logging system first
-    if let Err(e) = logging::init_logger(None) {
-        eprintln!("Failed to initialize logger: {}", e);
-        std::process::exit(1);
-    }
+    // Keep worker guards alive through the event loop and flush on shutdown.
+    let _logging = logging::init_logger(None)?;
 
     logging::log_startup_info();
 
     // Initialize task store
-    let task_store_state = TaskStoreState::new().map_err(|e| {
+    let task_store_state = TaskStoreState::new().inspect_err(|_| {
         tracing::error!("Failed to initialize task store");
-        e
     })?;
 
     // Set up panic handler to log panics
-    std::panic::set_hook(Box::new(|panic_info| {
-        tracing::error!("Application panic: {}", panic_info);
+    std::panic::set_hook(Box::new(|_| {
+        tracing::error!("Application panicked");
     }));
 
     let result = tauri::Builder::default()
@@ -910,6 +904,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             get_download_folder,
             get_documents_folder,
             get_home_folder,
+            open_project_website,
             // window controls
             window_minimize,
             window_toggle_maximize,
@@ -931,15 +926,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ])
         .run(tauri::generate_context!());
 
-    if let Err(_) = result {
+    if let Err(error) = result {
         tracing::error!("Failed to run Tauri application");
-        std::process::exit(1);
+        return Err(error.into());
     }
 
     logging::log_shutdown_info();
     Ok(())
 }
 // Window controls for custom, borderless title bar
+#[tauri::command]
+fn open_project_website(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_shell::ShellExt;
+    // This command accepts no URL from the webview and opens only the project.
+    #[allow(deprecated)]
+    app.shell()
+        .open("https://github.com/backrunner/r2browser", None)
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn window_minimize(window: tauri::Window) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())

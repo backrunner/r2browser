@@ -1,3 +1,4 @@
+pub(crate) mod atomic_write;
 pub mod profile_store;
 pub mod secure_storage;
 pub mod session_store;

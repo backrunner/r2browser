@@ -12,12 +12,12 @@ pub struct LogMessage {
 }
 
 pub struct AsyncLogger {
-    sender: mpsc::UnboundedSender<LogMessage>,
+    sender: mpsc::Sender<LogMessage>,
 }
 
 impl AsyncLogger {
     pub fn new() -> Self {
-        let (sender, mut receiver) = mpsc::unbounded_channel::<LogMessage>();
+        let (sender, mut receiver) = mpsc::channel::<LogMessage>(1024);
 
         // Spawn a dedicated background task to handle log messages non-blocking
         tokio::spawn(async move {
@@ -36,14 +36,14 @@ impl AsyncLogger {
 
                                 // Flush buffer if it's full or enough time has passed
                                 if buffer.len() >= BUFFER_SIZE || last_flush.elapsed() >= FLUSH_INTERVAL {
-                                    Self::flush_buffer(&mut buffer).await;
+                                    Self::flush_buffer(&mut buffer);
                                     last_flush = tokio::time::Instant::now();
                                 }
                             }
                             None => {
                                 // Channel closed, flush remaining messages and exit
                                 if !buffer.is_empty() {
-                                    Self::flush_buffer(&mut buffer).await;
+                                    Self::flush_buffer(&mut buffer);
                                 }
                                 break;
                             }
@@ -53,7 +53,7 @@ impl AsyncLogger {
                     // Periodic flush to ensure messages don't stay buffered too long
                     _ = tokio::time::sleep(FLUSH_INTERVAL) => {
                         if !buffer.is_empty() && last_flush.elapsed() >= FLUSH_INTERVAL {
-                            Self::flush_buffer(&mut buffer).await;
+                            Self::flush_buffer(&mut buffer);
                             last_flush = tokio::time::Instant::now();
                         }
                     }
@@ -65,20 +65,17 @@ impl AsyncLogger {
     }
 
     pub fn log(&self, message: LogMessage) {
-        // Non-blocking send - if channel is full, drop the message to prevent blocking
-        if let Err(_) = self.sender.send(message) {
-            // Channel is closed - this is expected behavior for non-blocking logging
-            // We don't want to fallback to blocking operations here
-        }
+        // Bounded diagnostic queues may drop messages rather than block transfers.
+        let _ = self.sender.try_send(message);
     }
 
-    async fn flush_buffer(buffer: &mut Vec<LogMessage>) {
+    fn flush_buffer(buffer: &mut Vec<LogMessage>) {
         for log_msg in buffer.drain(..) {
-            Self::process_log_message(log_msg).await;
+            Self::process_log_message(log_msg);
         }
     }
 
-    async fn process_log_message(log_msg: LogMessage) {
+    fn process_log_message(log_msg: LogMessage) {
         let target = log_msg.target.as_str();
         let message = log_msg.message.as_str();
 
@@ -106,12 +103,5 @@ impl AsyncLogger {
 impl Default for AsyncLogger {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl Drop for AsyncLogger {
-    fn drop(&mut self) {
-        // Close the sender to signal the background task to shutdown
-        // The background task will flush any remaining messages before exiting
     }
 }

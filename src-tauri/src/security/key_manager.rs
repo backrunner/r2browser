@@ -6,6 +6,7 @@ use rsa::{rand_core::UnwrapErr, RsaPrivateKey, RsaPublicKey};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tracing::{debug, info, warn};
 
 const LOCAL_APP_DATA_DIR: &str = "r2browser";
@@ -39,6 +40,8 @@ pub struct KeyManager {
     private_key_path: PathBuf,
     public_key_path: PathBuf,
 }
+
+static KEY_PAIR_LOCK: Mutex<()> = Mutex::new(());
 
 impl KeyManager {
     /// Create a new key manager instance
@@ -106,11 +109,8 @@ impl KeyManager {
     fn load_storage_sync_preference_or_default() -> StorageSyncPreference {
         match Self::load_storage_sync_preference() {
             Ok(preference) => preference,
-            Err(error) => {
-                warn!(
-                    error = %error,
-                    "Failed to load storage sync preference, falling back to defaults"
-                );
+            Err(_) => {
+                warn!("Failed to load storage sync preference, falling back to defaults");
                 StorageSyncPreference::default()
             }
         }
@@ -128,7 +128,7 @@ impl KeyManager {
         let contents = serde_json::to_string_pretty(preference)
             .context("Failed to serialize storage sync preference")?;
 
-        fs::write(&settings_path, contents)
+        crate::storage::atomic_write::atomic_write(&settings_path, contents.as_bytes())
             .with_context(|| format!("Failed to write storage settings: {:?}", settings_path))?;
 
         Ok(())
@@ -167,12 +167,13 @@ impl KeyManager {
         let preference = Self::load_storage_sync_preference_or_default();
         let icloud_sync_enabled = Self::resolve_icloud_sync_enabled(&preference);
         let icloud_app_data_dir = Self::get_icloud_app_data_dir();
-        let using_icloud_storage = icloud_sync_enabled && icloud_app_data_dir.is_some();
-        let active_storage_path = icloud_app_data_dir
+        let preferred = icloud_app_data_dir
             .as_ref()
-            .filter(|_| using_icloud_storage)
-            .cloned()
-            .unwrap_or_else(|| local_app_data_dir.clone());
+            .filter(|_| icloud_sync_enabled)
+            .unwrap_or(&local_app_data_dir);
+        let active_storage_path = Self::prepare_app_data_dir(preferred, &local_app_data_dir)?;
+        let using_icloud_storage =
+            icloud_sync_enabled && icloud_app_data_dir.as_ref() == Some(&active_storage_path);
 
         Ok(StorageSyncStatus {
             platform: std::env::consts::OS.to_string(),
@@ -187,24 +188,52 @@ impl KeyManager {
     }
 
     pub fn set_icloud_sync_enabled(enabled: bool) -> Result<StorageSyncStatus> {
+        let _migration = crate::storage::secure_storage::storage_file_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let previous_status = Self::get_storage_sync_status()?;
-
+        let local = PathBuf::from(&previous_status.local_storage_path);
+        let cloud = Self::get_icloud_app_data_dir();
+        let preferred = cloud.as_ref().filter(|_| enabled).unwrap_or(&local);
+        let next = Self::prepare_app_data_dir(preferred, &local)?;
+        let previous = PathBuf::from(&previous_status.active_storage_path);
+        if previous != next {
+            let using_cloud = enabled && cloud.as_ref() == Some(&next);
+            Self::copy_directory_contents(&previous, &next, !using_cloud)?;
+        }
+        Self::validate_storage_directory(&next)?;
+        // A failed copy leaves the selected backend and existing store instances intact.
         Self::save_storage_sync_preference(&StorageSyncPreference {
             icloud_sync_enabled: Some(enabled),
         })?;
+        crate::storage::secure_storage::invalidate_storage_instances();
+        Self::get_storage_sync_status()
+    }
 
-        let next_status = Self::get_storage_sync_status()?;
-        let previous_path = PathBuf::from(&previous_status.active_storage_path);
-        let next_path = PathBuf::from(&next_status.active_storage_path);
-
-        if previous_path != next_path {
-            let overwrite_existing = !next_status.using_icloud_storage;
-            if Self::copy_directory_contents(&previous_path, &next_path, overwrite_existing)? {
-                info!("Synchronized encrypted configuration after storage sync preference change");
+    fn validate_storage_directory(path: &Path) -> Result<()> {
+        let manager = Self {
+            app_data_dir: path.into(),
+            private_key_path: path.join("private_key.pem"),
+            public_key_path: path.join("public_key.pem"),
+        };
+        let (public, private) = manager.get_or_create_key_pair()?;
+        let contents = match fs::read(path.join(ENCRYPTED_STORAGE_FILE)) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => {
+                bail!("Cannot read destination encrypted storage; storage selection was preserved")
             }
+        };
+        let records: std::collections::HashMap<String, crate::security::EncryptedData> =
+            serde_json::from_slice(&contents).context(
+                "Invalid destination encrypted storage; storage selection was preserved",
+            )?;
+        let encryption = crate::security::EncryptionService::new(public, private);
+        for record in records.values() {
+            encryption.decrypt_json::<serde_json::Value>(record)
+                .context("Destination encrypted storage does not match its keys; storage selection was preserved")?;
         }
-
-        Ok(next_status)
+        Ok(())
     }
 
     fn get_icloud_app_data_dir() -> Option<PathBuf> {
@@ -260,13 +289,8 @@ impl KeyManager {
     fn prepare_app_data_dir(preferred_dir: &Path, fallback_dir: &Path) -> Result<PathBuf> {
         match Self::ensure_app_data_dir(preferred_dir) {
             Ok(()) => Ok(preferred_dir.to_path_buf()),
-            Err(error) if preferred_dir != fallback_dir => {
-                warn!(
-                    preferred = %preferred_dir.display(),
-                    fallback = %fallback_dir.display(),
-                    error = %error,
-                    "Failed to prepare iCloud-backed configuration directory, falling back to local storage"
-                );
+            Err(_) if preferred_dir != fallback_dir => {
+                warn!("Failed to prepare iCloud-backed configuration directory, falling back to local storage");
                 Self::ensure_app_data_dir(fallback_dir)?;
                 Ok(fallback_dir.to_path_buf())
             }
@@ -304,6 +328,20 @@ impl KeyManager {
             )
         })?;
 
+        // Records and their keys are one logical dataset. Never fill a partially
+        // synced destination with key material from a different local dataset.
+        let encrypted_files = ["private_key.pem", "public_key.pem", ENCRYPTED_STORAGE_FILE];
+        let destination_has_encrypted_state = encrypted_files
+            .iter()
+            .any(|name| destination.join(name).exists());
+        if !overwrite_existing
+            && destination_has_encrypted_state
+            && (!destination.join("private_key.pem").exists()
+                || !destination.join("public_key.pem").exists())
+        {
+            bail!("Destination encryption keys are incomplete. Wait for sync or restore the missing keys before switching storage.");
+        }
+
         let mut copied_anything = false;
 
         for entry in fs::read_dir(source)
@@ -313,6 +351,15 @@ impl KeyManager {
             let source_path = entry.path();
             let destination_path = destination.join(entry.file_name());
             let file_type = entry.file_type()?;
+
+            if !overwrite_existing
+                && destination_has_encrypted_state
+                && encrypted_files
+                    .iter()
+                    .any(|name| entry.file_name() == *name)
+            {
+                continue;
+            }
 
             if file_type.is_dir() {
                 if Self::copy_directory_contents(
@@ -329,12 +376,16 @@ impl KeyManager {
                 continue;
             }
 
-            fs::copy(&source_path, &destination_path).with_context(|| {
-                format!(
-                    "Failed to migrate app data file from {:?} to {:?}",
-                    source_path, destination_path
-                )
-            })?;
+            let contents =
+                fs::read(&source_path).context("Failed to read configuration during migration")?;
+            crate::storage::atomic_write::atomic_write(&destination_path, &contents).with_context(
+                || {
+                    format!(
+                        "Failed to migrate app data file from {:?} to {:?}",
+                        source_path, destination_path
+                    )
+                },
+            )?;
             copied_anything = true;
         }
 
@@ -347,8 +398,12 @@ impl KeyManager {
             use std::os::unix::fs::PermissionsExt;
 
             let mut perms = fs::metadata(&self.private_key_path)?.permissions();
-            perms.set_mode(0o600);
-            fs::set_permissions(&self.private_key_path, perms)?;
+            // Avoid redundant File Provider mutations during startup. iCloud can
+            // block chmod even when the private key already has the right mode.
+            if perms.mode() & 0o777 != 0o600 {
+                perms.set_mode(0o600);
+                fs::set_permissions(&self.private_key_path, perms)?;
+            }
         }
 
         Ok(())
@@ -389,17 +444,22 @@ impl KeyManager {
             .to_pkcs8_pem(LineEnding::LF)
             .context("Failed to encode private key to PEM")?;
 
-        fs::write(&self.private_key_path, private_key_pem.as_bytes()).with_context(|| {
-            format!("Failed to write private key to {:?}", self.private_key_path)
-        })?;
+        crate::storage::atomic_write::atomic_write(
+            &self.private_key_path,
+            private_key_pem.as_bytes(),
+        )
+        .with_context(|| format!("Failed to write private key to {:?}", self.private_key_path))?;
 
         // Save public key
         let public_key_pem = public_key
             .to_public_key_pem(LineEnding::LF)
             .context("Failed to encode public key to PEM")?;
 
-        fs::write(&self.public_key_path, public_key_pem.as_bytes())
-            .with_context(|| format!("Failed to write public key to {:?}", self.public_key_path))?;
+        crate::storage::atomic_write::atomic_write(
+            &self.public_key_path,
+            public_key_pem.as_bytes(),
+        )
+        .with_context(|| format!("Failed to write public key to {:?}", self.public_key_path))?;
 
         self.ensure_private_key_permissions()?;
 
@@ -442,12 +502,16 @@ impl KeyManager {
         let public_key = RsaPublicKey::from_public_key_pem(&public_key_pem)
             .context("Failed to decode public key from PEM")?;
 
+        if RsaPublicKey::from(&private_key) != public_key {
+            bail!("Stored encryption keys do not match; existing data was preserved");
+        }
         debug!("RSA key pair loaded successfully");
         Ok((public_key, private_key))
     }
 
     /// Get or create RSA key pair (load from disk if exists, otherwise generate new)
     pub fn get_or_create_key_pair(&self) -> Result<(RsaPublicKey, RsaPrivateKey)> {
+        let _guard = KEY_PAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         match self.load_key_pair() {
             Ok(key_pair) => {
                 info!("Loaded existing RSA key pair");
@@ -473,5 +537,56 @@ impl KeyManager {
     /// Get the application data directory path
     pub fn get_app_data_directory(&self) -> &Path {
         &self.app_data_dir
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migration_never_mixes_existing_keys_with_foreign_records() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let target = tempfile::tempdir()?;
+        for name in ["private_key.pem", "public_key.pem", ENCRYPTED_STORAGE_FILE] {
+            fs::write(source.path().join(name), "source")?;
+        }
+        fs::write(target.path().join("private_key.pem"), "target")?;
+        assert!(KeyManager::copy_missing_files(source.path(), target.path()).is_err());
+        assert!(!target.path().join("public_key.pem").exists());
+        fs::write(target.path().join("public_key.pem"), "target")?;
+        KeyManager::copy_missing_files(source.path(), target.path())?;
+        assert!(!target.path().join(ENCRYPTED_STORAGE_FILE).exists());
+        assert_eq!(
+            fs::read_to_string(target.path().join("private_key.pem"))?,
+            "target"
+        );
+        assert!(KeyManager::validate_storage_directory(target.path()).is_err());
+        Ok(())
+    }
+    #[test]
+    fn concurrent_initializers_keep_one_key_pair() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let manager = std::sync::Arc::new(KeyManager {
+            app_data_dir: dir.path().into(),
+            private_key_path: dir.path().join("private_key.pem"),
+            public_key_path: dir.path().join("public_key.pem"),
+        });
+        let threads: Vec<_> = (0..2)
+            .map(|_| {
+                let manager = manager.clone();
+                std::thread::spawn(move || manager.get_or_create_key_pair())
+            })
+            .collect();
+        let mut keys = Vec::new();
+        for thread in threads {
+            keys.push(
+                thread
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("key worker panicked"))??,
+            );
+        }
+        assert_eq!(keys[0].0, keys[1].0);
+        assert_eq!(manager.load_key_pair()?.0, keys[0].0);
+        Ok(())
     }
 }

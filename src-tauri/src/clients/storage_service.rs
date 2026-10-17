@@ -111,11 +111,6 @@ impl StorageService {
         self.client.delete_object(key).await
     }
 
-    /// Check whether an object exists.
-    pub async fn object_exists(&self, key: &str) -> Result<bool, StorageError> {
-        self.client.object_exists(key).await
-    }
-
     /// Copy an object within the bucket
     pub async fn copy_object(&self, source_key: &str, dest_key: &str) -> Result<(), StorageError> {
         self.client.copy_object(source_key, dest_key).await
@@ -155,11 +150,7 @@ impl StorageService {
     pub async fn create_folder(&self, prefix: &str) -> Result<(), StorageError> {
         debug!("Creating folder");
 
-        let folder_key = if prefix.ends_with('/') {
-            format!("{}/.folder", prefix.trim_end_matches('/'))
-        } else {
-            format!("{}/.folder", prefix)
-        };
+        let folder_key = format!("{}.folder", folder_prefix(prefix)?);
 
         self.put_object(&folder_key, Bytes::new(), Some("application/x-directory"))
             .await?;
@@ -172,7 +163,8 @@ impl StorageService {
     pub async fn delete_folder(&self, prefix: &str) -> Result<(), StorageError> {
         debug!("Deleting folder");
 
-        let objects = self.list_all_objects_with_prefix(prefix).await?;
+        let prefix = folder_prefix(prefix)?;
+        let objects = self.list_all_objects_with_prefix(&prefix).await?;
         if objects.is_empty() {
             info!("No objects found in folder");
             return Ok(());
@@ -190,11 +182,19 @@ impl StorageService {
     pub async fn move_object(&self, source_key: &str, dest_key: &str) -> Result<(), StorageError> {
         debug!("Moving object");
 
-        self.copy_object(source_key, dest_key).await?;
-        self.delete_object(source_key).await?;
+        self.client.move_object(source_key, dest_key).await
+    }
 
-        info!("Moved object");
-        Ok(())
+    pub async fn transfer_to(
+        &self,
+        target: &Self,
+        source_key: &str,
+        target_key: &str,
+        delete_source: bool,
+    ) -> Result<(), StorageError> {
+        self.client
+            .transfer_to(&target.client, source_key, target_key, delete_source)
+            .await
     }
 
     /// Upload local file with progress (uses multipart for large files)
@@ -278,5 +278,28 @@ impl StorageService {
         upload_id: &str,
     ) -> Result<(), StorageError> {
         self.client.abort_multipart_upload(key, upload_id).await
+    }
+}
+
+fn folder_prefix(prefix: &str) -> Result<String, StorageError> {
+    let prefix = prefix.trim_end_matches('/');
+    if prefix.is_empty() {
+        return Err(StorageError::InvalidConfiguration(
+            "A non-root folder is required".into(),
+        ));
+    }
+    Ok(format!("{prefix}/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn folder_operations_require_a_non_root_delimited_prefix() -> Result<(), StorageError> {
+        assert!(folder_prefix("").is_err());
+        assert!(folder_prefix("///").is_err());
+        assert_eq!(folder_prefix("photos")?, "photos/");
+        assert_eq!(folder_prefix("photos///")?, "photos/");
+        Ok(())
     }
 }

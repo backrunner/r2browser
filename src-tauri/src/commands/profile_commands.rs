@@ -9,7 +9,7 @@ type ProfileStoreState = Mutex<Option<ProfileStore>>;
 async fn get_or_create_profile_store(
     state: &State<'_, ProfileStoreState>,
 ) -> Result<ProfileStore, String> {
-    let mut store_guard = state.lock().unwrap();
+    let mut store_guard = state.lock().unwrap_or_else(|e| e.into_inner());
 
     if store_guard.is_none() {
         let profile_store = ProfileStore::new()
@@ -17,7 +17,10 @@ async fn get_or_create_profile_store(
         *store_guard = Some(profile_store);
     }
 
-    Ok(store_guard.as_ref().unwrap().clone())
+    store_guard
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "Profile store unavailable".into())
 }
 
 #[tauri::command]
@@ -25,7 +28,7 @@ pub async fn get_profiles(
     profile_store: State<'_, ProfileStoreState>,
 ) -> Result<Vec<crate::storage::CloudflareProfile>, String> {
     let store = get_or_create_profile_store(&profile_store).await?;
-    let profiles = store.get_profiles();
+    let profiles = store.get_profiles().map_err(|e| e.to_string())?;
     let mut profile_list: Vec<_> = profiles.into_values().collect();
 
     // Sort by last_used descending (most recent first)

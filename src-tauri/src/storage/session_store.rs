@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::result::Result as StdResult;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 use uuid::Uuid;
 
 /// Session data structure with metadata
@@ -97,23 +97,11 @@ impl SessionStore {
     pub fn get_sessions(&self) -> StdResult<HashMap<String, StorageConfig>, StorageError> {
         debug!("Loading all sessions");
 
-        let keys = self.secure_storage.list_keys()?;
-        let mut sessions = HashMap::new();
-
-        for key in keys {
-            match self.secure_storage.load::<SessionData>(&key) {
-                Ok(session_data) => {
-                    sessions.insert(key, session_data.config);
-                }
-                Err(_) => {
-                    warn!("Failed to load session");
-                    // Continue loading other sessions
-                }
-            }
-        }
-
-        debug!("Loaded {} sessions", sessions.len());
-        Ok(sessions)
+        Ok(self
+            .get_all_session_data()?
+            .into_iter()
+            .map(|session| (session.id, session.config))
+            .collect())
     }
 
     /// Get detailed session information
@@ -129,17 +117,11 @@ impl SessionStore {
     pub fn get_all_session_data(&self) -> StdResult<Vec<SessionData>, StorageError> {
         debug!("Loading all session data");
 
-        let keys = self.secure_storage.list_keys()?;
-        let mut sessions = Vec::new();
+        let mut sessions: Vec<SessionData> = self
+            .secure_storage
+            .load_entries(|key| !key.starts_with("task_") && key != "cloudflare_profiles")?;
 
-        for key in keys {
-            match self.secure_storage.load::<SessionData>(&key) {
-                Ok(session_data) => sessions.push(session_data),
-                Err(_) => warn!("Failed to load session"),
-            }
-        }
-
-        sessions.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        sessions.sort_by_key(|item| std::cmp::Reverse(item.last_accessed));
         Ok(sessions)
     }
 
@@ -206,18 +188,11 @@ impl SessionStore {
     pub fn get_session_stats(&self) -> StdResult<SessionStats, StorageError> {
         debug!("Generating session statistics");
 
-        let keys = self.secure_storage.list_keys()?;
-        let mut all_sessions = Vec::new();
-
-        for key in keys {
-            if let Ok(session_data) = self.secure_storage.load::<SessionData>(&key) {
-                all_sessions.push(session_data);
-            }
-        }
+        let all_sessions = self.get_all_session_data()?;
 
         // Sort by last accessed for recent sessions
         let mut recent_sessions = all_sessions.clone();
-        recent_sessions.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        recent_sessions.sort_by_key(|item| std::cmp::Reverse(item.last_accessed));
         let recent_sessions: Vec<SessionSummary> = recent_sessions
             .iter()
             .take(10) // Top 10 recent sessions
@@ -230,7 +205,7 @@ impl SessionStore {
             .filter(|s| s.is_favorite)
             .map(|s| self.session_to_summary(s))
             .collect();
-        favorite_sessions.sort_by(|a, b| b.last_accessed.cmp(&a.last_accessed));
+        favorite_sessions.sort_by_key(|item| std::cmp::Reverse(item.last_accessed));
 
         let stats = SessionStats {
             total_sessions: all_sessions.len(),

@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use tracing::Level;
 use tracing_appender::{non_blocking, rolling};
 use tracing_subscriber::{
+    filter::LevelFilter,
     fmt::{self, time::ChronoUtc},
     layer::SubscriberExt,
     util::SubscriberInitExt,
-    EnvFilter,
+    EnvFilter, Layer,
 };
 
 pub use async_logger::{AsyncLogger, LogMessage};
@@ -37,7 +38,12 @@ impl Default for LoggerConfig {
 }
 
 /// Initialize the logging system with file rotation and console output
-pub fn init_logger(config: Option<LoggerConfig>) -> anyhow::Result<()> {
+pub struct LoggerGuards {
+    _file: non_blocking::WorkerGuard,
+    _console: non_blocking::WorkerGuard,
+}
+
+pub fn init_logger(config: Option<LoggerConfig>) -> anyhow::Result<LoggerGuards> {
     let config = config.unwrap_or_default();
 
     // Ensure log directory exists
@@ -45,11 +51,11 @@ pub fn init_logger(config: Option<LoggerConfig>) -> anyhow::Result<()> {
         fs::create_dir_all(&config.log_dir)?;
     }
 
-    // Clean up old log files to maintain max_files limit
-    cleanup_old_logs(&config.log_dir, &config.file_name_prefix, config.max_files)?;
-
-    // Create a rolling file appender that rotates daily
-    let file_appender = rolling::daily(&config.log_dir, &config.file_name_prefix);
+    let file_appender = rolling::RollingFileAppender::builder()
+        .rotation(rolling::Rotation::DAILY)
+        .filename_prefix(&config.file_name_prefix)
+        .max_log_files(config.max_files)
+        .build(&config.log_dir)?;
     let (file_writer, _guard) = non_blocking(file_appender);
 
     // Create console writer
@@ -67,7 +73,8 @@ pub fn init_logger(config: Option<LoggerConfig>) -> anyhow::Result<()> {
         .with_file(true)
         .with_line_number(true)
         .with_level(true)
-        .with_writer(file_writer);
+        .with_writer(file_writer)
+        .with_filter(LevelFilter::from_level(config.file_level));
 
     // Create console layer with human-readable format
     let console_layer = fmt::layer()
@@ -76,7 +83,8 @@ pub fn init_logger(config: Option<LoggerConfig>) -> anyhow::Result<()> {
         .with_file(false)
         .with_line_number(false)
         .with_level(true)
-        .with_writer(console_writer);
+        .with_writer(console_writer)
+        .with_filter(LevelFilter::from_level(config.console_level));
 
     // Initialize the global subscriber
     tracing_subscriber::registry()
@@ -86,18 +94,16 @@ pub fn init_logger(config: Option<LoggerConfig>) -> anyhow::Result<()> {
         .init();
 
     tracing::info!(
-        log_dir = %config.log_dir.display(),
         max_files = config.max_files,
         console_level = ?config.console_level,
         file_level = ?config.file_level,
         "Logger initialized successfully"
     );
 
-    // Store the guards to prevent them from being dropped
-    std::mem::forget(_guard);
-    std::mem::forget(_console_guard);
-
-    Ok(())
+    Ok(LoggerGuards {
+        _file: _guard,
+        _console: _console_guard,
+    })
 }
 
 /// Get the default log directory based on the operating system
@@ -110,58 +116,6 @@ fn get_default_log_dir() -> PathBuf {
         // Fallback to current directory if config dir is not available
         PathBuf::from("logs")
     }
-}
-
-/// Clean up old log files to maintain the maximum number of files
-fn cleanup_old_logs(log_dir: &PathBuf, prefix: &str, max_files: usize) -> anyhow::Result<()> {
-    if !log_dir.exists() {
-        return Ok(());
-    }
-
-    let mut log_files = Vec::new();
-
-    // Collect all log files matching our prefix
-    for entry in fs::read_dir(log_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_file() {
-            if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
-                if filename.starts_with(prefix)
-                    && (filename.ends_with(".log") || filename.contains(".log."))
-                {
-                    if let Ok(metadata) = entry.metadata() {
-                        if let Ok(modified) = metadata.modified() {
-                            log_files.push((path, modified));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Sort by modification time (newest first)
-    log_files.sort_by(|a, b| b.1.cmp(&a.1));
-
-    // Remove excess files
-    if log_files.len() > max_files {
-        for (path, _) in log_files.iter().skip(max_files) {
-            if let Err(e) = fs::remove_file(path) {
-                tracing::warn!(
-                    path = %path.display(),
-                    error = %e,
-                    "Failed to remove old log file"
-                );
-            } else {
-                tracing::debug!(
-                    path = %path.display(),
-                    "Removed old log file"
-                );
-            }
-        }
-    }
-
-    Ok(())
 }
 
 /// Log application startup information

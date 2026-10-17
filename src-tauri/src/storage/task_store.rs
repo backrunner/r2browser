@@ -69,6 +69,10 @@ pub struct TaskData {
     pub retry_count: u32,
     pub max_retries: u32,
     pub multipart_info: Option<MultipartUploadInfo>,
+    #[serde(default)]
+    pub download_etag: Option<String>,
+    #[serde(default)]
+    pub upload_modified_ns: Option<u64>,
 }
 
 /// Task statistics
@@ -87,6 +91,12 @@ pub struct TaskStore {
 }
 
 impl TaskStore {
+    #[cfg(test)]
+    pub(crate) fn for_test(path: std::path::PathBuf) -> anyhow::Result<Self> {
+        Ok(Self {
+            secure_storage: SecureStorage::for_test(path)?,
+        })
+    }
     /// Create a new task store
     pub fn new() -> StdResult<Self, StorageError> {
         let secure_storage = SecureStorage::new()?;
@@ -97,7 +107,7 @@ impl TaskStore {
 
     /// Save or update a task
     pub fn save_task(&self, task: &TaskData) -> StdResult<(), StorageError> {
-        debug!("Saving task: {}", task.id);
+        debug!("Saving task");
 
         let mut updated_task = task.clone();
         updated_task.updated_at = Utc::now();
@@ -106,7 +116,7 @@ impl TaskStore {
         let storage_key = format!("task_{}_{}", task.session_id, task.id);
         self.secure_storage.save(&storage_key, &updated_task)?;
 
-        debug!("Task saved successfully: {}", task.id);
+        debug!("Task saved successfully");
         Ok(())
     }
 
@@ -174,11 +184,13 @@ impl TaskStore {
             retry_count: 0,
             max_retries: 3,
             multipart_info: None,
+            download_etag: None,
+            upload_modified_ns: None,
         };
 
         self.save_task(&task)?;
 
-        info!("New task created: {}", task.id);
+        info!("New task created");
         Ok(task)
     }
 
@@ -200,7 +212,7 @@ impl TaskStore {
             }
         }
 
-        Err(StorageError::OperationFailed(format!(
+        Err(StorageError::ObjectNotFound(format!(
             "Task not found: {}",
             task_id
         )))
@@ -210,28 +222,14 @@ impl TaskStore {
     pub fn get_session_tasks(&self, session_id: &str) -> StdResult<Vec<TaskData>, StorageError> {
         debug!("Loading tasks for session");
 
-        let keys = self.secure_storage.list_keys()?;
-        let mut tasks = Vec::new();
         let prefix = format!("task_{}_", session_id);
-
-        for key in keys {
-            if key.starts_with(&prefix) {
-                match self.secure_storage.load::<TaskData>(&key) {
-                    Ok(task) if task.session_id == session_id => {
-                        tasks.push(task);
-                    }
-                    Ok(_) => {
-                        // Task belongs to different session, skip
-                    }
-                    Err(_) => {
-                        warn!("Failed to load task");
-                    }
-                }
-            }
-        }
+        let mut tasks: Vec<TaskData> = self
+            .secure_storage
+            .load_entries(|key| key.starts_with(&prefix))?;
+        tasks.retain(|task| task.session_id == session_id);
 
         // Sort by created_at descending
-        tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        tasks.sort_by_key(|item| std::cmp::Reverse(item.created_at));
 
         debug!(count = tasks.len(), "Loaded session tasks");
         Ok(tasks)
@@ -253,7 +251,7 @@ impl TaskStore {
         Ok(filtered_tasks)
     }
 
-    /// Get unfinished tasks (pending, in_progress, paused)
+    /// Failed tasks remain recoverable after restarting the app.
     pub fn get_unfinished_tasks(&self, session_id: &str) -> StdResult<Vec<TaskData>, StorageError> {
         let all_tasks = self.get_session_tasks(session_id)?;
         let unfinished_tasks: Vec<TaskData> = all_tasks
@@ -261,7 +259,10 @@ impl TaskStore {
             .filter(|task| {
                 matches!(
                     task.status,
-                    TaskStatus::Pending | TaskStatus::InProgress | TaskStatus::Paused
+                    TaskStatus::Pending
+                        | TaskStatus::InProgress
+                        | TaskStatus::Paused
+                        | TaskStatus::Failed
                 )
             })
             .collect();
@@ -300,6 +301,44 @@ impl TaskStore {
 
         debug!("Task status updated");
         Ok(())
+    }
+
+    pub fn prepare_upload(
+        &self,
+        task_id: &str,
+        total: u64,
+        modified_ns: u64,
+        resume: bool,
+    ) -> StdResult<(), StorageError> {
+        self.update_task_entry(task_id, |mut task| {
+            if resume && (task.total_size != total || task.upload_modified_ns != Some(modified_ns)) {
+                return Err(StorageError::OperationFailed("The local upload file changed or its original identity is unavailable. Restart the upload.".into()));
+            }
+            task.total_size = total;
+            task.upload_modified_ns = Some(modified_ns);
+            Ok((task, ()))
+        })
+    }
+
+    pub fn prepare_download(
+        &self,
+        task_id: &str,
+        etag: &str,
+        total: u64,
+        offset: u64,
+    ) -> StdResult<(), StorageError> {
+        self.update_task_entry(task_id, |mut task| {
+            validate_download_resume(&task, etag, total, offset)?;
+            task.download_etag = Some(etag.to_string());
+            task.total_size = total;
+            task.transferred_size = offset;
+            task.progress = if total > 0 {
+                offset as f64 * 100.0 / total as f64
+            } else {
+                0.0
+            };
+            Ok((task, ()))
+        })
     }
 
     /// Update task progress
@@ -390,7 +429,14 @@ impl TaskStore {
     pub fn cleanup_old_tasks(&self, days: i64) -> StdResult<usize, StorageError> {
         debug!("Cleaning up tasks older than {} days", days);
 
-        let cutoff_date = Utc::now() - chrono::Duration::days(days);
+        let duration = chrono::Duration::try_days(days)
+            .filter(|_| days >= 0)
+            .ok_or_else(|| {
+                StorageError::InvalidConfiguration("Invalid task retention period".into())
+            })?;
+        let cutoff_date = Utc::now().checked_sub_signed(duration).ok_or_else(|| {
+            StorageError::InvalidConfiguration("Invalid task retention period".into())
+        })?;
         let keys = self.secure_storage.list_keys()?;
         let mut deleted_count = 0;
 
@@ -400,7 +446,7 @@ impl TaskStore {
                     if task.status == TaskStatus::Completed
                         && task.completed_at.unwrap_or(task.created_at) < cutoff_date =>
                 {
-                    if let Err(_) = self.delete_task(&task.id) {
+                    if self.delete_task(&task.id).is_err() {
                         warn!("Failed to delete old task");
                     } else {
                         deleted_count += 1;
@@ -426,16 +472,8 @@ impl TaskStore {
         let tasks = if let Some(session_id) = session_id {
             self.get_session_tasks(session_id)?
         } else {
-            // Get all tasks
-            let keys = self.secure_storage.list_keys()?;
-            let mut all_tasks = Vec::new();
-
-            for key in keys {
-                if let Ok(task) = self.secure_storage.load::<TaskData>(&key) {
-                    all_tasks.push(task);
-                }
-            }
-            all_tasks
+            self.secure_storage
+                .load_entries::<TaskData>(|key| key.starts_with("task_"))?
         };
 
         let total_tasks = tasks.len();
@@ -492,5 +530,120 @@ impl TaskStore {
 
         debug!(retry_count, max_retries, "Task retry count incremented");
         Ok(should_retry)
+    }
+}
+
+fn validate_download_resume(
+    task: &TaskData,
+    etag: &str,
+    total: u64,
+    offset: u64,
+) -> StdResult<(), StorageError> {
+    if offset > total || offset > task.transferred_size {
+        return Err(StorageError::DownloadFailed(
+            "Resume offset exceeds saved progress or object size".into(),
+        ));
+    }
+    if offset > 0
+        && (task.download_etag.as_deref() != Some(etag)
+            || task.total_size != total
+            || etag.is_empty())
+    {
+        return Err(StorageError::DownloadFailed("The remote object changed or its original identity is unavailable. Restart the download.".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(dir: &std::path::Path) -> anyhow::Result<TaskStore> {
+        Ok(TaskStore {
+            secure_storage: SecureStorage::for_test(dir.join("encrypted.json"))?,
+        })
+    }
+
+    #[test]
+    fn resumed_download_requires_the_original_object_identity() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = store(directory.path())?;
+        let task = store.create_task(
+            "synthetic".into(),
+            TaskType::Download {
+                remote_key: "object".into(),
+                local_path: "synthetic".into(),
+            },
+            6,
+        )?;
+        store.prepare_download(&task.id, "etag-original", 6, 0)?;
+        store.update_task_progress(&task.id, 3, Some(6))?;
+        assert!(store
+            .prepare_download(&task.id, "etag-changed", 6, 3)
+            .is_err());
+        assert!(store
+            .prepare_download(&task.id, "etag-original", 7, 3)
+            .is_err());
+        assert!(store
+            .prepare_download(&task.id, "etag-original", 6, 4)
+            .is_err());
+        store.prepare_download(&task.id, "etag-original", 6, 3)?;
+        let mut legacy = store.get_task(&task.id)?;
+        legacy.download_etag = None;
+        store.save_task(&legacy)?;
+        assert!(store
+            .prepare_download(&task.id, "etag-original", 6, 3)
+            .is_err());
+        store.prepare_download(&task.id, "etag-changed", 6, 0)?;
+        assert_eq!(
+            store.get_task(&task.id)?.download_etag.as_deref(),
+            Some("etag-changed")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn upload_resume_rejects_a_changed_source_even_when_the_size_matches() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = store(directory.path())?;
+        let task = store.create_task(
+            "synthetic".into(),
+            TaskType::Upload {
+                local_path: "synthetic".into(),
+                remote_key: "object".into(),
+                content_type: None,
+            },
+            0,
+        )?;
+        store.prepare_upload(&task.id, 10, 100, false)?;
+        store.prepare_upload(&task.id, 10, 100, true)?;
+        assert!(store.prepare_upload(&task.id, 10, 200, true).is_err());
+        assert!(store.prepare_upload(&task.id, 11, 100, true).is_err());
+        assert_eq!(store.get_task(&task.id)?.upload_modified_ns, Some(100));
+        assert!(store.cleanup_old_tasks(i64::MAX).is_err());
+        assert!(store.cleanup_old_tasks(-1).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_tasks_remain_discoverable_after_restart() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let store = store(directory.path())?;
+        let task = store.create_task(
+            "synthetic".into(),
+            TaskType::Download {
+                remote_key: "object".into(),
+                local_path: "file".into(),
+            },
+            10,
+        )?;
+        store.update_task_status(
+            &task.id,
+            TaskStatus::Failed,
+            Some("network interruption".into()),
+        )?;
+        let reopened = self::store(directory.path())?;
+        assert_eq!(reopened.get_unfinished_tasks("synthetic")?.len(), 1);
+        Ok(())
     }
 }

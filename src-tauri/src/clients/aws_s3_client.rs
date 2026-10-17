@@ -4,8 +4,8 @@ use crate::transfer_control::{task_cancellation, TransferCancellationKind};
 use crate::types::{
     ListObjectsResponse, ObjectMetadata, PreSignedUrlResponse, S3Object, StorageError,
 };
-use aws_sdk_s3::config::{BehaviorVersion, Region};
 use aws_credential_types::Credentials;
+use aws_sdk_s3::config::{BehaviorVersion, Region};
 use aws_sdk_s3::{
     config::{Builder as S3ConfigBuilder, SharedCredentialsProvider},
     presigning::PresigningConfig,
@@ -13,18 +13,59 @@ use aws_sdk_s3::{
     Client,
 };
 use aws_smithy_runtime_api::client::result::SdkError;
+use aws_smithy_types::byte_stream::Length;
 use aws_smithy_types::error::metadata::ProvideErrorMetadata;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
-use tokio::io::AsyncReadExt;
 use tracing::{debug, error, info}; // for window.emit
 
 const SINGLE_COPY_MAX_SIZE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 const MULTIPART_COPY_MIN_PART_SIZE_BYTES: u64 = 5 * 1024 * 1024;
 const MULTIPART_COPY_MAX_PARTS: u64 = 10_000;
+
+fn validate_range_response(
+    range: Option<&str>,
+    length: Option<i64>,
+    offset: u64,
+    expected: u64,
+    total: u64,
+) -> Result<(), StorageError> {
+    let expected_range = format!("bytes {offset}-{}/{total}", offset + expected - 1);
+    if range != Some(expected_range.as_str()) || length != Some(expected as i64) {
+        return Err(StorageError::DownloadFailed(
+            "Server returned an unexpected object range".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn read_bounded_range(
+    mut body: ByteStream,
+    expected: usize,
+) -> Result<Vec<u8>, StorageError> {
+    let mut data = Vec::with_capacity(expected);
+    while let Some(chunk) = body
+        .try_next()
+        .await
+        .map_err(|_| StorageError::DownloadFailed("Failed to read object range".into()))?
+    {
+        if chunk.len() > expected - data.len() {
+            return Err(StorageError::DownloadFailed(
+                "Server exceeded the requested range".into(),
+            ));
+        }
+        data.extend_from_slice(&chunk);
+    }
+    if data.len() != expected {
+        return Err(StorageError::DownloadFailed(
+            "Server returned an incomplete range".into(),
+        ));
+    }
+    Ok(data)
+}
 
 // Checkpoints belong to the backend so pausing/closing a webview cannot lose them.
 fn checkpoint_progress(
@@ -124,11 +165,85 @@ async fn open_download_file(
     Ok(file)
 }
 
+fn checkpoint_upload_source(
+    window: &tauri::Window,
+    task_id: &str,
+    metadata: &std::fs::Metadata,
+    resume: bool,
+) -> Result<(), StorageError> {
+    let modified_ns = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| u64::try_from(duration.as_nanos()).ok())
+        .ok_or_else(|| {
+            StorageError::OperationFailed("Cannot inspect upload file identity".into())
+        })?;
+    window
+        .state::<TaskStoreState>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .prepare_upload(task_id, metadata.len(), modified_ns, resume)
+}
+
+async fn ensure_upload_source_unchanged(
+    path: &str,
+    original: &std::fs::Metadata,
+) -> Result<(), StorageError> {
+    let current = tokio::fs::metadata(path).await.map_err(|_| {
+        StorageError::OperationFailed("Upload source is no longer available".into())
+    })?;
+    if !current.is_file()
+        || current.len() != original.len()
+        || current.modified().ok() != original.modified().ok()
+    {
+        return Err(StorageError::OperationFailed(
+            "Upload source changed. Restart the upload.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn upload_part_size(total: u64) -> Result<u64, StorageError> {
+    const MAX_OBJECT: u64 = MULTIPART_COPY_MAX_PARTS * SINGLE_COPY_MAX_SIZE_BYTES;
+    if total > MAX_OBJECT {
+        return Err(StorageError::OperationFailed(
+            "Object exceeds the supported multipart part count or part size limit".into(),
+        ));
+    }
+    Ok((8 * 1024 * 1024).max(total.div_ceil(MULTIPART_COPY_MAX_PARTS)))
+}
+
+fn validate_completed_parts(parts: &[(i32, String, u64)], total: u64) -> Result<u64, StorageError> {
+    let mut uploaded = 0u64;
+    let part_size = parts.first().map(|(_, _, size)| *size).unwrap_or(0);
+    for (index, (number, etag, size)) in parts.iter().enumerate() {
+        uploaded = uploaded
+            .checked_add(*size)
+            .ok_or_else(|| StorageError::OperationFailed("Invalid multipart checkpoint".into()))?;
+        if *number != index as i32 + 1
+            || *number > MULTIPART_COPY_MAX_PARTS as i32
+            || etag.is_empty()
+            || *size == 0
+            || uploaded > total
+            || (*size != part_size && uploaded != total)
+            || (uploaded < total && *size < MULTIPART_COPY_MIN_PART_SIZE_BYTES)
+        {
+            return Err(StorageError::OperationFailed(
+                "Invalid multipart checkpoint; restart the upload".into(),
+            ));
+        }
+    }
+    Ok(uploaded)
+}
+
 /// AWS S3 client implementation using the official AWS SDK
 #[derive(Clone)]
 pub struct AwsS3Client {
     client: Client,
     bucket_name: String,
+    is_r2: bool,
 }
 
 impl AwsS3Client {
@@ -178,6 +293,15 @@ impl AwsS3Client {
         let region = Region::new(region.clone());
 
         // Build S3 config
+        let is_r2 = endpoint
+            .as_deref()
+            .and_then(|endpoint| url::Url::parse(endpoint).ok())
+            .and_then(|url| {
+                url.host_str()
+                    .map(|host| host.ends_with(".r2.cloudflarestorage.com"))
+            })
+            .unwrap_or(false);
+        let custom_endpoint = endpoint.is_some();
         let mut config_builder = S3ConfigBuilder::new()
             .behavior_version(BehaviorVersion::latest())
             .region(region.clone())
@@ -186,6 +310,14 @@ impl AwsS3Client {
         // Set custom endpoint if provided
         if let Some(endpoint_url) = endpoint {
             config_builder = config_builder.endpoint_url(endpoint_url);
+        }
+
+        // Compatible providers may not implement the SDK's optional streaming
+        // checksum trailers. Required operation checksums remain enabled.
+        if custom_endpoint {
+            config_builder = config_builder.request_checksum_calculation(
+                aws_sdk_s3::config::RequestChecksumCalculation::WhenRequired,
+            );
         }
 
         // Set force path style if specified
@@ -201,6 +333,7 @@ impl AwsS3Client {
         Ok(Self {
             client,
             bucket_name,
+            is_r2,
         })
     }
 
@@ -341,10 +474,22 @@ impl AwsS3Client {
         let metadata = self.get_object_metadata(key).await?;
         let total_size = u64::try_from(metadata.size)
             .map_err(|_| StorageError::DownloadFailed("Invalid object size".into()))?;
+        if metadata.etag.is_empty() {
+            return Err(StorageError::DownloadFailed(
+                "Source object has no stable identity".into(),
+            ));
+        }
 
         // Determine starting position
         let start_from = resume_from.unwrap_or(0);
 
+        Self::ensure_not_cancelled(task_id, transfer_generation)?;
+        window
+            .state::<TaskStoreState>()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .prepare_download(task_id, &metadata.etag, total_size, start_from)?;
         let mut file = open_download_file(save_path, start_from, total_size).await?;
 
         // Track speed calculation
@@ -402,12 +547,17 @@ impl AwsS3Client {
                 .await
                 .map_err(|e| self.map_s3_error(e, "get_object_range"))?;
 
-            // Collect the chunk data
-            let chunk_data = response.body.collect().await.map_err(|e| {
-                StorageError::DownloadFailed(format!("Failed to read chunk: {}", e))
-            })?;
-
-            let chunk_bytes = chunk_data.into_bytes();
+            validate_range_response(
+                response.content_range(),
+                response.content_length(),
+                downloaded,
+                end - downloaded + 1,
+                total_size,
+            )?;
+            // Bound actual bytes too: a compatible server may ignore Range or lie
+            // about Content-Length. Never collect an unbounded response body.
+            let chunk_bytes =
+                read_bounded_range(response.body, (end - downloaded + 1) as usize).await?;
             let chunk_size = chunk_bytes.len() as u64;
             if chunk_size != end - downloaded + 1 {
                 return Err(StorageError::DownloadFailed(
@@ -423,7 +573,7 @@ impl AwsS3Client {
             })?;
 
             downloaded += chunk_size;
-            file.flush()
+            file.sync_data()
                 .await
                 .map_err(|e| StorageError::DownloadFailed(e.to_string()))?;
             checkpoint_progress(window, task_id, downloaded, total_size)?;
@@ -495,6 +645,29 @@ impl AwsS3Client {
 
     /// Copy an object within the bucket
     pub async fn copy_object(&self, source_key: &str, dest_key: &str) -> Result<(), StorageError> {
+        self.copy_object_checked(source_key, dest_key)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn move_object(&self, source_key: &str, dest_key: &str) -> Result<(), StorageError> {
+        let etag = self.copy_object_checked(source_key, dest_key).await?;
+        self.client
+            .delete_object()
+            .bucket(&self.bucket_name)
+            .key(source_key)
+            .if_match(etag)
+            .send()
+            .await
+            .map_err(|error| self.map_s3_error(error, "move_delete"))?;
+        Ok(())
+    }
+
+    async fn copy_object_checked(
+        &self,
+        source_key: &str,
+        dest_key: &str,
+    ) -> Result<String, StorageError> {
         debug!("Copying object");
 
         if self.object_exists(dest_key).await? {
@@ -521,14 +694,39 @@ impl AwsS3Client {
                     "Received invalid content length for source object: {source_key}"
                 ))
             })?;
+        let source_etag = source_object
+            .e_tag()
+            .filter(|etag| !etag.is_empty())
+            .ok_or_else(|| {
+                StorageError::OperationFailed("Source object has no stable identity".into())
+            })?;
         let copy_source = Self::encode_copy_source(&self.bucket_name, source_key);
 
+        if self.is_r2 && source_size > SINGLE_COPY_MAX_SIZE_BYTES {
+            // R2 does not support source conditions on UploadPartCopy. GET
+            // ranges preserve source identity while streaming parts instead.
+            self.transfer_to(self, source_key, dest_key, false).await?;
+            return Ok(source_etag.to_string());
+        }
         if source_size <= SINGLE_COPY_MAX_SIZE_BYTES {
             self.client
                 .copy_object()
                 .bucket(&self.bucket_name)
                 .key(dest_key)
                 .copy_source(&copy_source)
+                .copy_source_if_match(source_etag)
+                .set_if_none_match((!self.is_r2).then(|| "*".to_string()))
+                .customize()
+                .mutate_request({
+                    let is_r2 = self.is_r2;
+                    move |request| {
+                        if is_r2 {
+                            request
+                                .headers_mut()
+                                .insert("cf-copy-destination-if-none-match", "*");
+                        }
+                    }
+                })
                 .send()
                 .await
                 .map_err(|e| self.map_s3_error(e, "copy_object"))?;
@@ -582,6 +780,7 @@ impl AwsS3Client {
                         .part_number(part_number)
                         .copy_source(&copy_source)
                         .copy_source_range(copy_source_range)
+                        .copy_source_if_match(source_etag)
                         .send()
                         .await
                         .map_err(|e| self.map_s3_error(e, "upload_part_copy"))?;
@@ -617,6 +816,7 @@ impl AwsS3Client {
                     .key(dest_key)
                     .upload_id(&upload_id)
                     .multipart_upload(completed_upload)
+                    .if_none_match("*")
                     .send()
                     .await
                     .map_err(|e| self.map_s3_error(e, "complete_multipart_upload"))?;
@@ -643,6 +843,153 @@ impl AwsS3Client {
         }
 
         info!("Successfully copied object");
+        Ok(source_etag.to_string())
+    }
+
+    /// Stream across providers without collecting the whole object in memory.
+    /// The destination is conditional and a move deletes only the copied source version.
+    pub async fn transfer_to(
+        &self,
+        target: &Self,
+        source_key: &str,
+        target_key: &str,
+        delete_source: bool,
+    ) -> Result<(), StorageError> {
+        if target.object_exists(target_key).await? {
+            return Err(StorageError::OperationFailed(
+                "Destination object already exists".into(),
+            ));
+        }
+        let metadata = self.get_object_metadata(source_key).await?;
+        let total = u64::try_from(metadata.size)
+            .map_err(|_| StorageError::OperationFailed("Invalid source object size".into()))?;
+        let part_size = upload_part_size(total)?;
+        if metadata.etag.is_empty() {
+            return Err(StorageError::OperationFailed(
+                "Source object has no stable identity".into(),
+            ));
+        }
+        if total <= SINGLE_COPY_MAX_SIZE_BYTES {
+            let source = self
+                .client
+                .get_object()
+                .bucket(&self.bucket_name)
+                .key(source_key)
+                .if_match(&metadata.etag)
+                .send()
+                .await
+                .map_err(|error| self.map_s3_error(error, "transfer_get"))?;
+            target
+                .client
+                .put_object()
+                .bucket(&target.bucket_name)
+                .key(target_key)
+                .if_none_match("*")
+                .content_length(metadata.size)
+                .set_content_type(metadata.content_type)
+                .set_metadata(Some(metadata.metadata))
+                .body(source.body)
+                .send()
+                .await
+                .map_err(|error| target.map_s3_error(error, "transfer_put"))?;
+        } else {
+            let upload = target
+                .client
+                .create_multipart_upload()
+                .bucket(&target.bucket_name)
+                .key(target_key)
+                .set_content_type(metadata.content_type)
+                .set_metadata(Some(metadata.metadata))
+                .send()
+                .await
+                .map_err(|error| target.map_s3_error(error, "transfer_create"))?;
+            let upload_id = upload.upload_id().ok_or_else(|| {
+                StorageError::OperationFailed("Missing multipart upload ID".into())
+            })?;
+            let transfer = async {
+                let mut parts = Vec::new();
+                let mut offset = 0;
+                while offset < total {
+                    let length = part_size.min(total - offset);
+                    let source = self
+                        .client
+                        .get_object()
+                        .bucket(&self.bucket_name)
+                        .key(source_key)
+                        .if_match(&metadata.etag)
+                        .range(format!("bytes={offset}-{}", offset + length - 1))
+                        .send()
+                        .await
+                        .map_err(|error| self.map_s3_error(error, "transfer_range"))?;
+                    validate_range_response(
+                        source.content_range(),
+                        source.content_length(),
+                        offset,
+                        length,
+                        total,
+                    )?;
+                    let number = parts.len() as i32 + 1;
+                    let part = target
+                        .client
+                        .upload_part()
+                        .bucket(&target.bucket_name)
+                        .key(target_key)
+                        .upload_id(upload_id)
+                        .part_number(number)
+                        .content_length(length as i64)
+                        .body(source.body)
+                        .send()
+                        .await
+                        .map_err(|error| target.map_s3_error(error, "transfer_part"))?;
+                    let etag = part.e_tag().ok_or_else(|| {
+                        StorageError::OperationFailed("Missing multipart ETag".into())
+                    })?;
+                    parts.push(
+                        aws_sdk_s3::types::CompletedPart::builder()
+                            .part_number(number)
+                            .e_tag(etag)
+                            .build(),
+                    );
+                    offset += length;
+                }
+                if target.object_exists(target_key).await? {
+                    return Err(StorageError::OperationFailed(
+                        "Destination object appeared during transfer".into(),
+                    ));
+                }
+                target
+                    .client
+                    .complete_multipart_upload()
+                    .bucket(&target.bucket_name)
+                    .key(target_key)
+                    .upload_id(upload_id)
+                    .if_none_match("*")
+                    .multipart_upload(
+                        aws_sdk_s3::types::CompletedMultipartUpload::builder()
+                            .set_parts(Some(parts))
+                            .build(),
+                    )
+                    .send()
+                    .await
+                    .map_err(|error| target.map_s3_error(error, "transfer_complete"))?;
+                Ok::<_, StorageError>(())
+            }
+            .await;
+            if let Err(error) = transfer {
+                let _ = target.abort_multipart_upload(target_key, upload_id).await;
+                return Err(error);
+            }
+        }
+        if delete_source {
+            self.client
+                .delete_object()
+                .bucket(&self.bucket_name)
+                .key(source_key)
+                .if_match(metadata.etag)
+                .send()
+                .await
+                .map_err(|error| self.map_s3_error(error, "transfer_delete"))?;
+        }
         Ok(())
     }
 
@@ -776,14 +1123,21 @@ impl AwsS3Client {
                     aws_sdk_s3::types::ObjectIdentifier::builder()
                         .key(key)
                         .build()
-                        .expect("Failed to build ObjectIdentifier")
+                        .map_err(|_| {
+                            StorageError::OperationFailed("Invalid object identifier".into())
+                        })
                 })
                 .collect();
 
+            let objects_to_delete = objects_to_delete
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?;
             let delete_request = aws_sdk_s3::types::Delete::builder()
                 .set_objects(Some(objects_to_delete))
                 .build()
-                .expect("Failed to build Delete request");
+                .map_err(|_| {
+                    StorageError::OperationFailed("Invalid batch delete request".into())
+                })?;
 
             let response = self
                 .client
@@ -836,7 +1190,17 @@ impl AwsS3Client {
         let meta = tokio::fs::metadata(path)
             .await
             .map_err(|e| StorageError::OperationFailed(format!("Failed to stat file: {}", e)))?;
+        if !meta.is_file() {
+            return Err(StorageError::OperationFailed(
+                "Only regular files can be uploaded".into(),
+            ));
+        }
         let total = meta.len();
+        upload_part_size(total)?;
+        checkpoint_upload_source(window, task_id, &meta, false)?;
+        if self.object_exists(key).await? {
+            return Err(StorageError::OperationFailed("Destination already exists. Rename the local file or use the upload dialog to resolve the conflict.".into()));
+        }
 
         // Helper to emit progress
         let emit_progress = |uploaded: u64| {
@@ -857,8 +1221,17 @@ impl AwsS3Client {
             let data = tokio::fs::read(path).await.map_err(|e| {
                 StorageError::OperationFailed(format!("Failed to read file: {}", e))
             })?;
-            self.put_object(key, Bytes::from(data), content_type)
-                .await?;
+            ensure_upload_source_unchanged(path, &meta).await?;
+            self.client
+                .put_object()
+                .bucket(&self.bucket_name)
+                .key(key)
+                .if_none_match("*")
+                .set_content_type(content_type.map(str::to_owned))
+                .body(ByteStream::from(data))
+                .send()
+                .await
+                .map_err(|error| self.map_s3_error(error, "upload_put"))?;
             checkpoint_progress(window, task_id, total, total)?;
             emit_progress(total);
             return Ok(None); // No multipart upload for small files
@@ -895,38 +1268,24 @@ impl AwsS3Client {
                 total,
                 None,
             )?;
-            let mut file = tokio::fs::File::open(path).await.map_err(|e| {
-                StorageError::OperationFailed(format!("Failed to open file: {}", e))
-            })?;
             let mut part_number: i32 = 1;
             let mut uploaded: u64 = 0;
             let mut completed_parts: Vec<aws_sdk_s3::types::CompletedPart> = Vec::new();
-            const CHUNK: usize = 8 * 1024 * 1024; // 8 MiB
+            let part_size = upload_part_size(total)?;
 
-            loop {
-                let mut buf = vec![0u8; CHUNK];
-                // Read up to CHUNK bytes, filling the buffer as much as possible
-                let mut total_read = 0;
-                while total_read < CHUNK {
-                    let n = file.read(&mut buf[total_read..]).await.map_err(|e| {
-                        StorageError::OperationFailed(format!("Failed to read file: {}", e))
-                    })?;
-                    if n == 0 {
-                        break; // EOF
-                    }
-                    total_read += n;
-                }
-
-                if total_read == 0 {
-                    break; // No more data
-                }
-
+            while uploaded < total {
                 Self::ensure_not_cancelled(task_id, transfer_generation)?;
-
-                buf.truncate(total_read);
-
-                let body = ByteStream::from(Bytes::from(buf));
-                debug!("Uploading part {} ({} bytes)", part_number, total_read);
+                ensure_upload_source_unchanged(path, &meta).await?;
+                let total_read = part_size.min(total - uploaded);
+                let body = ByteStream::read_from()
+                    .path(path)
+                    .offset(uploaded)
+                    .length(Length::Exact(total_read))
+                    .build()
+                    .await
+                    .map_err(|_| {
+                        StorageError::OperationFailed("Failed to open upload part".into())
+                    })?;
                 let resp = self
                     .client
                     .upload_part()
@@ -954,7 +1313,7 @@ impl AwsS3Client {
                         .build(),
                 );
 
-                uploaded += total_read as u64;
+                uploaded += total_read;
                 checkpoint_multipart(
                     window,
                     task_id,
@@ -965,7 +1324,7 @@ impl AwsS3Client {
                     Some(PartInfo {
                         part_number,
                         etag: etag.clone(),
-                        size: total_read as u64,
+                        size: total_read,
                     }),
                 )?;
                 emit_progress(uploaded);
@@ -991,6 +1350,7 @@ impl AwsS3Client {
             }
 
             Self::ensure_not_cancelled(task_id, transfer_generation)?;
+            ensure_upload_source_unchanged(path, &meta).await?;
             debug!(
                 "Completing multipart upload with {} parts",
                 completed_parts.len()
@@ -1004,6 +1364,7 @@ impl AwsS3Client {
                 .key(key)
                 .upload_id(&upload_id)
                 .multipart_upload(completed_upload)
+                .if_none_match("*")
                 .send()
                 .await
                 .map_err(|e| self.map_s3_error(e, "complete_multipart_upload"))?;
@@ -1046,6 +1407,7 @@ impl AwsS3Client {
 
         let mut all_objects = Vec::new();
         let mut continuation_token = None;
+        let mut seen_tokens = std::collections::HashSet::new();
 
         loop {
             let mut request = self
@@ -1097,9 +1459,18 @@ impl AwsS3Client {
                 break;
             }
 
-            continuation_token = response
+            let token = response
                 .next_continuation_token()
-                .map(|token| token.to_string());
+                .filter(|token| !token.is_empty())
+                .ok_or_else(|| {
+                    StorageError::OperationFailed("Storage returned no pagination token".into())
+                })?;
+            if !seen_tokens.insert(token.to_string()) {
+                return Err(StorageError::OperationFailed(
+                    "Storage repeated a pagination token".into(),
+                ));
+            }
+            continuation_token = Some(token.to_string());
         }
 
         info!(count = all_objects.len(), "Listed objects under prefix");
@@ -1116,6 +1487,13 @@ impl AwsS3Client {
             .await
         {
             Ok(_) => Ok(true),
+            Err(error)
+                if error
+                    .raw_response()
+                    .is_some_and(|response| response.status().as_u16() == 404) =>
+            {
+                Ok(false)
+            }
             Err(error) => match self.map_s3_error(error, "head_object_exists") {
                 StorageError::ObjectNotFound(_) => Ok(false),
                 mapped_error => Err(mapped_error),
@@ -1139,7 +1517,9 @@ impl AwsS3Client {
 
                 match error_code {
                     "NoSuchBucket" => StorageError::BucketNotFound(self.bucket_name.clone()),
-                    "NoSuchKey" => StorageError::ObjectNotFound("Object not found".to_string()),
+                    "NoSuchKey" | "NotFound" | "404" => {
+                        StorageError::ObjectNotFound("Object not found".to_string())
+                    }
                     "InvalidAccessKeyId" | "SignatureDoesNotMatch" => {
                         StorageError::AuthenticationFailed("Invalid credentials".to_string())
                     }
@@ -1206,10 +1586,28 @@ impl AwsS3Client {
             StorageError::OperationFailed(format!("Failed to get file metadata: {}", e))
         })?;
         let total = meta.len();
+        upload_part_size(total)?;
+        checkpoint_upload_source(window, task_id, &meta, true)?;
 
-        // Calculate how much has already been uploaded
-        let uploaded_so_far: u64 = completed_parts.iter().map(|(_, _, size)| *size).sum();
+        let uploaded_so_far = validate_completed_parts(&completed_parts, total)?;
         let mut uploaded = uploaded_so_far;
+        let part_size = completed_parts
+            .first()
+            .map(|(_, _, size)| *size)
+            .unwrap_or(upload_part_size(total)?);
+        let stored = window
+            .state::<TaskStoreState>()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_task(task_id)?;
+        if stored.multipart_info.as_ref().is_none_or(|info| {
+            info.total_size != total || info.key != key || info.upload_id != upload_id
+        }) {
+            return Err(StorageError::OperationFailed(
+                "Upload source or checkpoint changed. Restart the upload.".into(),
+            ));
+        }
 
         let emit_progress = |uploaded: u64| {
             let _ = window.emit_to(window.label(),
@@ -1237,47 +1635,23 @@ impl AwsS3Client {
             })
             .collect();
 
-        // Open file and seek to the position where we need to resume
-        let mut file = tokio::fs::File::open(path)
-            .await
-            .map_err(|e| StorageError::OperationFailed(format!("Failed to open file: {}", e)))?;
-
-        // Seek to the position after the last completed part
-        if uploaded_so_far > 0 {
-            use tokio::io::AsyncSeekExt;
-            file.seek(std::io::SeekFrom::Start(uploaded_so_far))
-                .await
-                .map_err(|e| {
-                    StorageError::OperationFailed(format!("Failed to seek in file: {}", e))
-                })?;
-        }
-
-        // Continue uploading from where we left off
         let mut part_number = aws_completed_parts.len() as i32 + 1;
-        const CHUNK: usize = 8 * 1024 * 1024; // 8 MiB
-
-        loop {
-            let mut buffer = vec![0u8; CHUNK];
-            // Read up to CHUNK bytes, filling the buffer as much as possible
-            let mut total_read = 0;
-            while total_read < CHUNK {
-                let n = file.read(&mut buffer[total_read..]).await.map_err(|e| {
-                    StorageError::OperationFailed(format!("Failed to read file: {}", e))
-                })?;
-                if n == 0 {
-                    break; // EOF
-                }
-                total_read += n;
-            }
-
-            if total_read == 0 {
-                break; // No more data
-            }
-
+        while uploaded < total {
             Self::ensure_not_cancelled(task_id, transfer_generation)?;
-
-            buffer.truncate(total_read);
-            let part_stream = ByteStream::from(Bytes::from(buffer));
+            ensure_upload_source_unchanged(path, &meta).await?;
+            if part_number > MULTIPART_COPY_MAX_PARTS as i32 {
+                return Err(StorageError::OperationFailed(
+                    "Multipart upload exceeds 10,000 parts".into(),
+                ));
+            }
+            let total_read = part_size.min(total - uploaded);
+            let part_stream = ByteStream::read_from()
+                .path(path)
+                .offset(uploaded)
+                .length(Length::Exact(total_read))
+                .build()
+                .await
+                .map_err(|_| StorageError::OperationFailed("Failed to open upload part".into()))?;
 
             let upload_part_resp = self
                 .client
@@ -1304,7 +1678,7 @@ impl AwsS3Client {
                 .build();
 
             aws_completed_parts.push(completed_part);
-            uploaded += total_read as u64;
+            uploaded += total_read;
             checkpoint_multipart(
                 window,
                 task_id,
@@ -1315,7 +1689,7 @@ impl AwsS3Client {
                 Some(PartInfo {
                     part_number,
                     etag: etag.clone(),
-                    size: total_read as u64,
+                    size: total_read,
                 }),
             )?;
             emit_progress(uploaded);
@@ -1341,6 +1715,7 @@ impl AwsS3Client {
 
         // Complete the multipart upload
         Self::ensure_not_cancelled(task_id, transfer_generation)?;
+        ensure_upload_source_unchanged(path, &meta).await?;
         debug!(
             "Completing resumed multipart upload with {} parts",
             aws_completed_parts.len()
@@ -1355,6 +1730,7 @@ impl AwsS3Client {
             .key(key)
             .upload_id(upload_id)
             .multipart_upload(completed_upload)
+            .if_none_match("*")
             .send()
             .await
             .map_err(|e| self.map_s3_error(e, "complete_multipart_upload"))?;
@@ -1391,6 +1767,49 @@ mod tests {
         AwsS3Client, MULTIPART_COPY_MAX_PARTS, MULTIPART_COPY_MIN_PART_SIZE_BYTES,
         SINGLE_COPY_MAX_SIZE_BYTES,
     };
+
+    #[tokio::test]
+    async fn ranged_reads_reject_wrong_offsets_and_oversized_or_truncated_bodies(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        super::validate_range_response(Some("bytes 3-5/6"), Some(3), 3, 3, 6)?;
+        assert!(super::validate_range_response(Some("bytes 0-2/6"), Some(3), 3, 3, 6).is_err());
+        assert!(super::validate_range_response(None, Some(6), 3, 3, 6).is_err());
+        assert_eq!(
+            super::read_bounded_range(aws_sdk_s3::primitives::ByteStream::from_static(b"abc"), 3)
+                .await?,
+            b"abc"
+        );
+        assert!(super::read_bounded_range(
+            aws_sdk_s3::primitives::ByteStream::from_static(b"abcdef"),
+            3
+        )
+        .await
+        .is_err());
+        assert!(super::read_bounded_range(
+            aws_sdk_s3::primitives::ByteStream::from_static(b"ab"),
+            3
+        )
+        .await
+        .is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn changed_upload_source_is_rejected_before_completion(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("source");
+        tokio::fs::write(&path, b"original").await?;
+        let original = tokio::fs::metadata(&path).await?;
+        super::ensure_upload_source_unchanged(&path.to_string_lossy(), &original).await?;
+        tokio::fs::write(&path, b"changed file").await?;
+        assert!(
+            super::ensure_upload_source_unchanged(&path.to_string_lossy(), &original)
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn resumed_download_replaces_uncheckpointed_tail(
@@ -1452,5 +1871,169 @@ mod tests {
 
         assert!(part_size >= MULTIPART_COPY_MIN_PART_SIZE_BYTES);
         assert!(parts <= MULTIPART_COPY_MAX_PARTS);
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    #[test]
+    fn multipart_uploads_support_large_objects_and_reject_corrupt_checkpoints(
+    ) -> Result<(), StorageError> {
+        let total = 10_000 * 5 * 1024_u64 * 1024 * 1024;
+        assert!(total.div_ceil(upload_part_size(total)?) <= 10_000);
+        assert!(upload_part_size(total + 1).is_err());
+        let part = 8 * 1024 * 1024;
+        assert_eq!(
+            validate_completed_parts(&[(1, "etag".into(), part)], part * 2)?,
+            part
+        );
+        assert!(validate_completed_parts(&[(2, "etag".into(), part)], part * 2).is_err());
+        assert!(validate_completed_parts(&[(1, "etag".into(), part * 3)], part * 2).is_err());
+        assert!(validate_completed_parts(&[(1, "etag".into(), 1)], part * 2).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn head_404_without_an_xml_body_means_object_is_absent(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}", server.local_addr()?);
+        let responder = tokio::spawn(async move {
+            let (mut socket, _) = server.accept().await?;
+            let mut request = [0; 8192];
+            let read = socket.read(&mut request).await?;
+            if read == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await?;
+            Ok::<_, std::io::Error>(())
+        });
+        let client = AwsS3Client::new(
+            Some(endpoint),
+            "test".into(),
+            "synthetic-key".into(),
+            "synthetic-secret".into(),
+            "synthetic-bucket".into(),
+            Some(true),
+        )
+        .await?;
+        assert!(
+            !tokio::time::timeout(Duration::from_secs(5), client.object_exists("missing"))
+                .await??
+        );
+        responder.await??;
+        Ok(())
+    }
+    async fn read_http_request(
+        socket: &mut tokio::net::TcpStream,
+    ) -> Result<(String, Vec<u8>), std::io::Error> {
+        use tokio::io::AsyncReadExt;
+        let mut received = Vec::new();
+        let header_end = loop {
+            if let Some(end) = received.windows(4).position(|window| window == b"\r\n\r\n") {
+                break end + 4;
+            }
+            let mut buffer = [0; 4096];
+            let read = socket.read(&mut buffer).await?;
+            if read == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            received.extend_from_slice(&buffer[..read]);
+        };
+        let headers = String::from_utf8_lossy(&received[..header_end]).to_lowercase();
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("content-length:")
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+            })
+            .unwrap_or(0);
+        while received.len() < header_end + length {
+            let mut buffer = [0; 4096];
+            let read = socket.read(&mut buffer).await?;
+            if read == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            received.extend_from_slice(&buffer[..read]);
+        }
+        Ok((headers, received[header_end..].to_vec()))
+    }
+
+    #[tokio::test]
+    async fn cross_provider_copy_streams_conditional_bytes_to_the_destination(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use tokio::io::AsyncWriteExt;
+        const PAYLOAD: &[u8] = b"synthetic data";
+        let source_server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let target_server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let source_url = format!("http://{}", source_server.local_addr()?);
+        let target_url = format!("http://{}", target_server.local_addr()?);
+        let source_worker = tokio::spawn(async move {
+            for index in 0..2 {
+                let (mut socket, _) = source_server.accept().await?;
+                let (headers, _) = read_http_request(&mut socket).await?;
+                if index == 0 {
+                    assert!(headers.starts_with("head "));
+                } else {
+                    assert!(headers.starts_with("get "));
+                    assert!(headers.contains("if-match: \"source\""));
+                }
+                let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"source\"\r\nConnection: close\r\n\r\n", PAYLOAD.len());
+                socket.write_all(response.as_bytes()).await?;
+                if index == 1 {
+                    socket.write_all(PAYLOAD).await?;
+                }
+            }
+            Ok::<_, std::io::Error>(())
+        });
+        let target_worker = tokio::spawn(async move {
+            let (mut socket, _) = target_server.accept().await?;
+            let (headers, _) = read_http_request(&mut socket).await?;
+            assert!(headers.starts_with("head "));
+            socket
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await?;
+            let (mut socket, _) = target_server.accept().await?;
+            let (headers, body) = read_http_request(&mut socket).await?;
+            assert!(headers.starts_with("put "));
+            assert!(headers.contains("if-none-match: *"));
+            assert_eq!(body, PAYLOAD);
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nETag: \"target\"\r\nConnection: close\r\n\r\n").await?;
+            Ok::<_, std::io::Error>(())
+        });
+        let source = AwsS3Client::new(
+            Some(source_url),
+            "test".into(),
+            "key".into(),
+            "synthetic".into(),
+            "source".into(),
+            Some(true),
+        )
+        .await?;
+        let target = AwsS3Client::new(
+            Some(target_url),
+            "test".into(),
+            "key".into(),
+            "synthetic".into(),
+            "target".into(),
+            Some(true),
+        )
+        .await?;
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            source.transfer_to(&target, "object", "copy", false),
+        )
+        .await??;
+        source_worker.await??;
+        target_worker.await??;
+        Ok(())
     }
 }

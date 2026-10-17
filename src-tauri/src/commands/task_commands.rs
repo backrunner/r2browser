@@ -14,6 +14,38 @@ pub struct TaskStoreState(
     pub Mutex<bool>,
 );
 
+pub struct TransferRequest<'a> {
+    pub session_id: &'a str,
+    pub key: &'a str,
+    pub local_path: &'a str,
+    pub download: bool,
+}
+
+fn validate_transfer_request(task: &TaskData, request: &TransferRequest<'_>) -> Result<(), String> {
+    let (local_path, remote_key, download) = match &task.task_type {
+        TaskType::Upload {
+            local_path,
+            remote_key,
+            ..
+        } => (local_path, remote_key, false),
+        TaskType::Download {
+            local_path,
+            remote_key,
+        } => (local_path, remote_key, true),
+    };
+    if task.session_id != request.session_id
+        || remote_key != request.key
+        || local_path != request.local_path
+        || download != request.download
+    {
+        return Err("Transfer parameters do not match the saved task.".into());
+    }
+    if !matches!(task.status, TaskStatus::Pending | TaskStatus::InProgress) {
+        return Err("Task is not ready to transfer. Resume it first.".into());
+    }
+    Ok(())
+}
+
 impl TaskStoreState {
     pub fn require_owner(&self, task_id: &str, window: &str) -> Result<(), String> {
         self.claim_task(task_id, window).map(|_| ())
@@ -49,9 +81,12 @@ impl TaskStoreState {
         let store = self.0.lock().unwrap_or_else(|e| e.into_inner());
         ids.iter().any(|id| {
             is_task_running(id)
-                || store.get_task(id).is_ok_and(|task| {
-                    matches!(task.status, TaskStatus::Pending | TaskStatus::InProgress)
-                })
+                || match store.get_task(id) {
+                    Ok(task) => matches!(task.status, TaskStatus::Pending | TaskStatus::InProgress),
+                    Err(StorageError::ObjectNotFound(_)) => false,
+                    // Preserve close/update protection when owned work is unreadable.
+                    Err(_) => true,
+                }
         })
     }
 
@@ -59,15 +94,20 @@ impl TaskStoreState {
         &self,
         task_id: &str,
         window: &str,
-        destination: Option<&str>,
+        request: TransferRequest<'_>,
     ) -> Result<crate::transfer_control::TaskTransferGuard, String> {
-        let store = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        self.require_owner(task_id, window)?;
-        let task = store.get_task(task_id).map_err(|e| e.to_string())?;
-        if matches!(task.status, TaskStatus::Paused | TaskStatus::Cancelled) {
-            return Err("Task paused or cancelled".into());
+        let installation = self.2.lock().unwrap_or_else(|e| e.into_inner());
+        if *installation {
+            return Err("An application update is being installed.".into());
         }
-        crate::transfer_control::TaskTransferGuard::begin(task_id, destination)
+        let store = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let task = store.get_task(task_id).map_err(|e| e.to_string())?;
+        validate_transfer_request(&task, &request)?;
+        self.require_owner(task_id, window)?;
+        crate::transfer_control::TaskTransferGuard::begin(
+            task_id,
+            request.download.then_some(request.local_path),
+        )
     }
 
     pub fn release_window(&self, window: &str) {
@@ -124,7 +164,7 @@ pub async fn create_task(
         _ => return Err("Invalid task type".to_string()),
     };
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     let task = store
         .create_task(session_id, task_type_enum, total_size)
         .map_err(|e| e.to_string())?;
@@ -142,7 +182,7 @@ pub async fn get_task(
 ) -> Result<TaskData, String> {
     debug!("Getting task");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store.get_task(&task_id).map_err(|e| e.to_string())
 }
 
@@ -154,7 +194,7 @@ pub async fn get_session_tasks(
 ) -> Result<Vec<TaskData>, String> {
     debug!("Getting tasks for session");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store
         .get_session_tasks(&session_id)
         .map_err(|e| e.to_string())
@@ -168,7 +208,7 @@ pub async fn get_unfinished_tasks(
 ) -> Result<Vec<TaskData>, String> {
     debug!("Getting unfinished tasks for session");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store
         .get_unfinished_tasks(&session_id)
         .map_err(|e| e.to_string())
@@ -196,7 +236,7 @@ pub async fn update_task_status(
         _ => return Err("Invalid task status".to_string()),
     };
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     let current = store.get_task(&task_id).map_err(|e| e.to_string())?;
     if matches!(current.status, TaskStatus::Paused | TaskStatus::Cancelled)
         && matches!(status_enum, TaskStatus::InProgress)
@@ -226,7 +266,7 @@ pub async fn update_task_progress(
     task_store.require_owner(&task_id, window.label())?;
     debug!("Updating task progress");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store
         .update_task_progress(&task_id, transferred_size, total_size)
         .map_err(|e| e.to_string())
@@ -275,7 +315,7 @@ pub async fn update_multipart_info(
         uploaded_size: params.uploaded_size,
     };
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store
         .update_multipart_info(&params.task_id, multipart_info)
         .map_err(|e| e.to_string())
@@ -288,28 +328,46 @@ pub async fn delete_task(
     task_store: State<'_, TaskStoreState>,
     task_id: String,
 ) -> Result<(), String> {
+    // Share admission's lock so a task cannot start between the active check
+    // and deletion of its persistent checkpoint.
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     task_store.require_owner(&task_id, window.label())?;
     debug!("Deleting task");
 
     if is_task_running(&task_id) {
         return Err("Pause or cancel the task before deleting it.".into());
     }
-    let store = task_store.0.lock().unwrap();
-    store.delete_task(&task_id).map_err(|e| e.to_string())
+    store.delete_task(&task_id).map_err(|e| e.to_string())?;
+    task_store
+        .1
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&task_id);
+    Ok(())
 }
 
 /// Delete all tasks for a session
 #[tauri::command]
 pub async fn delete_session_tasks(
+    window: Window,
     task_store: State<'_, TaskStoreState>,
     session_id: String,
 ) -> Result<usize, String> {
     debug!("Deleting all tasks for session");
 
-    let store = task_store.0.lock().unwrap();
-    store
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
+    let tasks = store
+        .get_session_tasks(&session_id)
+        .map_err(|e| e.to_string())?;
+    let mut owners = task_store.1.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_tasks_deletable(&tasks, &owners, window.label())?;
+    let count = store
         .delete_session_tasks(&session_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    for task in tasks {
+        owners.remove(&task.id);
+    }
+    Ok(count)
 }
 
 /// Get task statistics
@@ -320,7 +378,7 @@ pub async fn get_task_stats(
 ) -> Result<TaskStats, String> {
     debug!("Getting task statistics");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store
         .get_task_stats(session_id.as_deref())
         .map_err(|e| e.to_string())
@@ -334,7 +392,7 @@ pub async fn cleanup_old_tasks(
 ) -> Result<usize, String> {
     debug!("Cleaning up tasks older than {} days", days);
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store.cleanup_old_tasks(days).map_err(|e| e.to_string())
 }
 
@@ -348,7 +406,7 @@ pub async fn increment_task_retry(
     task_store.require_owner(&task_id, window.label())?;
     debug!("Incrementing retry count for task");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store
         .increment_retry_count(&task_id)
         .map_err(|e| e.to_string())
@@ -373,7 +431,7 @@ pub async fn get_tasks_by_status(
         _ => return Err("Invalid task status".to_string()),
     };
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     store
         .get_tasks_by_status(&session_id, status_enum)
         .map_err(|e| e.to_string())
@@ -387,7 +445,7 @@ pub async fn check_session_recovery(
 ) -> Result<serde_json::Value, String> {
     debug!("Checking session recovery");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
 
     // Get all unfinished tasks
     let unfinished_tasks = store
@@ -442,7 +500,7 @@ pub async fn check_orphaned_uploads(
 ) -> Result<serde_json::Value, String> {
     debug!("Checking for orphaned uploads in session");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
 
     // Get all tasks with multipart upload info
     let tasks_with_multipart = store
@@ -523,7 +581,7 @@ pub async fn resume_task(
     task_store.require_owner(&task_id, window.label())?;
     debug!("Resuming task");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     let task = store.get_task(&task_id).map_err(|e| e.to_string())?;
 
     // Only allow resuming paused or failed tasks
@@ -551,7 +609,7 @@ pub async fn pause_task(
 ) -> Result<(), String> {
     task_store.require_owner(&task_id, window.label())?;
     debug!("Pausing task");
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     request_task_pause(&task_id);
     let task = store.get_task(&task_id).map_err(|e| e.to_string())?;
 
@@ -580,7 +638,7 @@ pub async fn cancel_task(
 ) -> Result<(), String> {
     task_store.require_owner(&task_id, window.label())?;
     debug!("Cancelling task");
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
     request_task_cancel(&task_id);
     store
         .update_task_status(
@@ -604,7 +662,7 @@ pub async fn initialize_session_tasks(
 ) -> Result<serde_json::Value, String> {
     debug!("Initializing session tasks");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
 
     let tasks = store
         .get_unfinished_tasks(&session_id)
@@ -681,7 +739,7 @@ pub async fn cleanup_orphaned_uploads_automatically(
 ) -> Result<serde_json::Value, String> {
     debug!("Checking for orphaned uploads in session");
 
-    let store = task_store.0.lock().unwrap();
+    let store = task_store.0.lock().unwrap_or_else(|e| e.into_inner());
 
     // Get all tasks with multipart upload info for this session
     let tasks_with_multipart = store
@@ -791,6 +849,24 @@ pub async fn prepare_task_resume(
     Ok(task)
 }
 
+fn ensure_tasks_deletable(
+    tasks: &[TaskData],
+    owners: &HashMap<String, String>,
+    window: &str,
+) -> Result<(), String> {
+    for task in tasks {
+        if owners.get(&task.id).is_some_and(|owner| owner != window) {
+            return Err("A task belongs to another window.".into());
+        }
+        if is_task_running(&task.id)
+            || matches!(task.status, TaskStatus::Pending | TaskStatus::InProgress)
+        {
+            return Err("Pause or cancel active tasks before deleting them.".into());
+        }
+    }
+    Ok(())
+}
+
 fn claim_task_owner(
     owners: &mut HashMap<String, String>,
     task_id: &str,
@@ -809,6 +885,84 @@ fn claim_task_owner(
 #[cfg(test)]
 mod ownership_tests {
     use super::*;
+    #[test]
+    fn transfer_admission_checks_saved_target_status_owner_and_installation() -> anyhow::Result<()>
+    {
+        let directory = tempfile::tempdir()?;
+        let store = TaskStore::for_test(directory.path().join("tasks.json"))?;
+        let task = store.create_task(
+            "synthetic".into(),
+            TaskType::Download {
+                remote_key: "object".into(),
+                local_path: directory.path().join("download").to_string_lossy().into(),
+            },
+            10,
+        )?;
+        let TaskType::Download { local_path, .. } = &task.task_type else {
+            unreachable!()
+        };
+        let state = TaskStoreState(
+            Mutex::new(store),
+            Mutex::new(HashMap::new()),
+            Mutex::new(false),
+        );
+        let request = || TransferRequest {
+            session_id: "synthetic",
+            key: "object",
+            local_path,
+            download: true,
+        };
+        for invalid in [
+            TransferRequest {
+                session_id: "other",
+                ..request()
+            },
+            TransferRequest {
+                key: "other",
+                ..request()
+            },
+            TransferRequest {
+                local_path: "other",
+                ..request()
+            },
+            TransferRequest {
+                download: false,
+                ..request()
+            },
+        ] {
+            assert!(state.begin_transfer(&task.id, "main", invalid).is_err());
+        }
+        assert!(state.1.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
+        let running = state
+            .begin_transfer(&task.id, "main", request())
+            .map_err(anyhow::Error::msg)?;
+        assert!(
+            ensure_tasks_deletable(std::slice::from_ref(&task), &HashMap::new(), "main").is_err()
+        );
+        drop(running);
+        assert!(state
+            .begin_transfer(&task.id, "other-window", request())
+            .is_err());
+        *state.2.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        assert!(state.begin_transfer(&task.id, "main", request()).is_err());
+        *state.2.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        for status in [
+            TaskStatus::Paused,
+            TaskStatus::Cancelled,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+        ] {
+            state
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .update_task_status(&task.id, status, None)?;
+            assert!(state.begin_transfer(&task.id, "main", request()).is_err());
+        }
+        std::fs::write(directory.path().join("tasks.json"), b"{corrupt")?;
+        assert!(state.window_has_active_tasks("main"));
+        Ok(())
+    }
     #[test]
     fn task_recovery_is_exclusive_until_owner_closes() -> Result<(), String> {
         let mut owners = HashMap::new();

@@ -31,14 +31,12 @@ impl ProfileStore {
         Ok(Self { secure_storage })
     }
 
-    fn load_profiles_map(&self) -> StdResult<HashMap<String, CloudflareProfile>, StorageError> {
-        self.secure_storage
-            .load::<HashMap<String, CloudflareProfile>>(PROFILES_KEY)
-            .or_else(|_| Ok(HashMap::new()))
-    }
-
-    pub fn get_profiles(&self) -> HashMap<String, CloudflareProfile> {
-        self.load_profiles_map().unwrap_or_default()
+    pub fn get_profiles(&self) -> StdResult<HashMap<String, CloudflareProfile>, StorageError> {
+        match self.secure_storage.load(PROFILES_KEY) {
+            Ok(profiles) => Ok(profiles),
+            Err(StorageError::ObjectNotFound(_)) => Ok(HashMap::new()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn create_profile(
@@ -122,6 +120,34 @@ impl ProfileStore {
                 Ok((Some(profiles), ()))
             })?;
 
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn profile_read_and_update_do_not_hide_corruption() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("encrypted.json");
+        let secure_storage = SecureStorage::for_test(path.clone())?;
+        let store = ProfileStore {
+            secure_storage: secure_storage.clone(),
+        };
+        assert!(store.get_profiles()?.is_empty());
+        secure_storage.save(PROFILES_KEY, &"invalid profile schema")?;
+        let before = std::fs::read(&path)?;
+        assert!(store.get_profiles().is_err());
+        assert!(store
+            .create_profile(
+                "synthetic".into(),
+                "account".into(),
+                "test-key".into(),
+                "test-secret".into()
+            )
+            .is_err());
+        assert_eq!(std::fs::read(path)?, before);
         Ok(())
     }
 }
