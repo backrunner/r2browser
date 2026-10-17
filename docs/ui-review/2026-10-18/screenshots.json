@@ -1,0 +1,262 @@
+{
+  "before/files-compact.png": {
+    "bytes": 59908,
+    "sha256": "fd0ceecc9f0f315b9f3e2657dc30f896c5c0767001b73bd35695c47c5ca9e490"
+  },
+  "before/preview-image.png": {
+    "bytes": 54685,
+    "sha256": "773fea4b7584f17dac343f708f4c8a50f02eed701badc80a47d747687119730a"
+  },
+  "before/settings-about.png": {
+    "bytes": 72686,
+    "sha256": "9e9facb11bfd49f342c4e5c6bd7fd8bc53ccf652df9e4e8b9ba0ce2115dbf2e0"
+  },
+  "before/preview.png": {
+    "bytes": 52808,
+    "sha256": "8d89cdce6f2d9fcf92f52af266b211b1ab3896cca9fee81605e7df284a695e19"
+  },
+  "before/update.png": {
+    "bytes": 85839,
+    "sha256": "56cc3341aecaa50a89c8f509157f3e7ae242237025bfdffd52d169733ff4c8cb"
+  },
+  "before/connection-r2.png": {
+    "bytes": 40546,
+    "sha256": "8a594fa7b4ade93f603eecd5b83aaebc8d3e02716e1e4c5f201a55bf2515d155"
+  },
+  "before/filters.png": {
+    "bytes": 72992,
+    "sha256": "c3df58562dac4f4feb324e5f41d893634391da32a0ec3c6fed75a4f2b1c1f7f3"
+  },
+  "before/tasks-populated.png": {
+    "bytes": 95904,
+    "sha256": "33fd53fce6fa379949db08f21a9bd23d1a7cbb8f758fdb80e9e7513bab0de2c0"
+  },
+  "before/file-menu.png": {
+    "bytes": 86727,
+    "sha256": "52e31cef31640add36160a13e1a5055089700a56e32514aa143a96bc97ae5f31"
+  },
+  "before/connection-s3.png": {
+    "bytes": 50757,
+    "sha256": "3a84a4f3115d0bf9eeb9afc8fadf1044e5f8a933bf1ec40a51a1a15436d8ad91"
+  },
+  "before/rename.png": {
+    "bytes": 67709,
+    "sha256": "1fc68efe55f87736b3167e4d4a175e28f24265fd4bee4390ac5ecaf888637653"
+  },
+  "before/preview-pdf.png": {
+    "bytes": 50105,
+    "sha256": "31054e51b8f21965c45a0bf023bad89f2ac543900482d992b9b6f22704b0e81e"
+  },
+  "before/preview-audio.png": {
+    "bytes": 57306,
+    "sha256": "2a3418de3a1fddb34b9a2dbf6f97d0a936d2dd20406b4cec28867694d0b57c9b"
+  },
+  "before/settings-appearance.png": {
+    "bytes": 58609,
+    "sha256": "1716971c5a6c8d0168e2c403a45b3fe922f5f89d1113847701040c93c1c3da4f"
+  },
+  "before/preview-video.png": {
+    "bytes": 101047,
+    "sha256": "dfb71b718dd1fc14b8ec7655fdc15b056d203385392b1a8b9df9d50a59d6b24b"
+  },
+  "before/tasks.png": {
+    "bytes": 78908,
+    "sha256": "67b1bac4232b60c41d1eae78c3a869c92d6ff14da1d8b3c2a3cc18ff1c7255ff"
+  },
+  "before/profile-form.png": {
+    "bytes": 67648,
+    "sha256": "9e1f0f6ad7ae24bbdb951757771fbe2f1109061a6a4d8de75abc35bb75d50257"
+  },
+  "before/files-list.png": {
+    "bytes": 78684,
+    "sha256": "7865157451de30c749bd277a4769109c605d49b607af226aeb5ced87d0509341"
+  },
+  "before/files-grid.png": {
+    "bytes": 42877,
+    "sha256": "dedb482ca61877704078c942b2a926d3ee3b34b277232728faff76ef703d43ea"
+  },
+  "before/new-folder.png": {
+    "bytes": 79919,
+    "sha256": "3902525af67de9bfa27738b7942a5ae61153189eac14aba87341ccf7fec7a6ea"
+  },
+  "before/settings-general.png": {
+    "bytes": 79862,
+    "sha256": "2c558ad100b2c161a5525f2ced480928de58b4557ddc5659962ee1410ece7433"
+  },
+  "before/files-large.png": {
+    "bytes": 146570,
+    "sha256": "8194bc6bfdf49c59fc26b9e2ebcdc837241a35330388a8f0ae9fabc39de30b49"
+  },
+  "before/upload.png": {
+    "bytes": 70491,
+    "sha256": "caf5b43ad56e8a6b740038e314c1d354a4315a2e096b8557b6cbc74d553ea7a3"
+  },
+  "before/settings-downloads.png": {
+    "bytes": 85229,
+    "sha256": "43874552f287c7c9845cf0afe793271ffdc4c83bb3894b20868afe0fa495611f"
+  },
+  "before/delete.png": {
+    "bytes": 67593,
+    "sha256": "297cddd29cf4287606cef42a08e93245f692857d08a687d7fffa26860b48d5e7"
+  },
+  "before/delete-bucket.png": {
+    "bytes": 78383,
+    "sha256": "8f22ce7f8da607107042c42959ebc893e0664bef97d97617ff90205a584da3a5"
+  },
+  "before/profiles.png": {
+    "bytes": 51439,
+    "sha256": "485db300ef9f10bb5dc6f4768f8f797dec449c25eae5bc3683ad749fd03c2449"
+  },
+  "before/conflict.png": {
+    "bytes": 79135,
+    "sha256": "8cc4866fa64ef04e3047c727f6416c201751ce44d199bf94665be8ed05376d63"
+  },
+  "before/cors.png": {
+    "bytes": 57885,
+    "sha256": "df78313938188f7e9b12f67bbe97744186e374254658879d62d73c68c5920fb9"
+  },
+  "before/welcome.png": {
+    "bytes": 49186,
+    "sha256": "ae7e4666e5894b2b9fbf03279689b32a0a775c18f3e1fd44626f29340488e166"
+  },
+  "after/files-compact.png": {
+    "bytes": 57807,
+    "sha256": "5c48593436f42856555ac70ff9297a62c1142118696cc38d72e0fb6d2687d550"
+  },
+  "after/preview-image.png": {
+    "bytes": 70759,
+    "sha256": "b55bf95cc90956e8e6335d7df30c6bea4e1d17242845a811f6438a61e3c4f6b6"
+  },
+  "after/settings-about.png": {
+    "bytes": 79865,
+    "sha256": "ee416f9a64e787692c449730a622a0c7e3d4a814087d0837739422bdddfcd3a0"
+  },
+  "after/preview.png": {
+    "bytes": 56808,
+    "sha256": "e9d96dc236d956af18acaba4b4ce5069345ec56c2e9404d7e6f3f7e8d7919dad"
+  },
+  "after/update.png": {
+    "bytes": 90683,
+    "sha256": "a49b3efea1ab1b7514d055332224f61057820c027435744f0686986d58dd7ce6"
+  },
+  "after/connection-r2.png": {
+    "bytes": 40038,
+    "sha256": "262412b0a97f85ef5ff67144d5422bc7d6a6e45cc99e0bbbdecb89c3078386bd"
+  },
+  "after/filters.png": {
+    "bytes": 79287,
+    "sha256": "ae07c74b68340f1c3d7cfa56e59e2de83743e78f03507e51e619441821148c25"
+  },
+  "after/tasks-populated.png": {
+    "bytes": 79003,
+    "sha256": "291ae210ccacb62ea99757c847217b07081223198954f2bcf499b225e2bb5afb"
+  },
+  "after/file-menu.png": {
+    "bytes": 77087,
+    "sha256": "d8611eb91e486f5d4bbf3d7ec135d3ec8c4979a5703267a9d664345cb9e1b6c4"
+  },
+  "after/connection-s3.png": {
+    "bytes": 47200,
+    "sha256": "2b394307a285a26b6b41337078eff6e7b7d79277e295ea1557ef5449bc895d10"
+  },
+  "after/rename.png": {
+    "bytes": 75928,
+    "sha256": "38de7f2833cbb89ed578c6ac011652310159e1f695ff7d9a7c3d2c9b3ce9a288"
+  },
+  "after/preview-pdf.png": {
+    "bytes": 52513,
+    "sha256": "3827ee918ef715568d7a456048abbe78904b4512cc1cf07caba3d3f44c82ae2c"
+  },
+  "after/preview-audio.png": {
+    "bytes": 51827,
+    "sha256": "0b235aa47bd20bf5b3978321c2d05a38ae39f0b98b42534b49d05f6f002f98c4"
+  },
+  "after/settings-appearance.png": {
+    "bytes": 61188,
+    "sha256": "61fde8b98d19f18bfd53786547e2688fa6534d09e10dc2f5d47234f0f56e6893"
+  },
+  "after/settings-chinese.png": {
+    "bytes": 55905,
+    "sha256": "a812e9dc0d697e7cdad5a79366a92060804877d3f933bc03f9914b7234badaee"
+  },
+  "after/preview-video.png": {
+    "bytes": 103355,
+    "sha256": "c5156a6ae8d3420ef7798c73e98e871da03e08b9e4c579ca964defd99a399738"
+  },
+  "after/tasks.png": {
+    "bytes": 66857,
+    "sha256": "97ea6f87f2d253ddc9433adac579b7392923fdbe41068ff8569d0f7340d2609a"
+  },
+  "after/settings-600.png": {
+    "bytes": 36491,
+    "sha256": "b92bdfd9856d4ce575dbccfcd320a9b2e4808f802cb32e519cc10d70139c447c"
+  },
+  "after/profile-form.png": {
+    "bytes": 75476,
+    "sha256": "0cc77b83ce26958f6a6a3d34d3c61e308bb2c8a643fabaa93dec62bfc4522d86"
+  },
+  "after/files-list.png": {
+    "bytes": 67164,
+    "sha256": "68d6f0b987fce77f802f749fffea3115e44f0a050f5494098a97e0518eb27d83"
+  },
+  "after/files-grid.png": {
+    "bytes": 41178,
+    "sha256": "fee70c616b50976a1920c4633846471ccaa136d6ab3bd4551a5bcd3814c1d2e8"
+  },
+  "after/new-folder.png": {
+    "bytes": 76164,
+    "sha256": "f20f1173cb8dbd034e4a3ed0a7577373c4201f2b4bd6228949e318fcb9968e84"
+  },
+  "after/settings-general.png": {
+    "bytes": 90481,
+    "sha256": "1a2376125b7d65fb936aaeb4b3d4eb42a48c36c5140b50e92dc4f7bf91cbd9fb"
+  },
+  "after/settings-800.png": {
+    "bytes": 58699,
+    "sha256": "b3be7c07f31290309cd408e9d45c796219f13d73ebfc80a3b2c8f5caa400ac42"
+  },
+  "after/files-large.png": {
+    "bytes": 158579,
+    "sha256": "c808c5fb55e3242f91ec551df737723d6e44b8dd0d7c0b291903bd6f4e2a2aa4"
+  },
+  "after/upload.png": {
+    "bytes": 77003,
+    "sha256": "a9c7ffd47a4f531c070b52370acceaf2c958d10a2fba5c5ffd59c33187840e3c"
+  },
+  "after/settings-downloads.png": {
+    "bytes": 80125,
+    "sha256": "8b17ceebcc4df390e0c68142da390f6526736a689f1ffa3bd14b7ef08efaedc9"
+  },
+  "after/delete.png": {
+    "bytes": 75656,
+    "sha256": "8180095265386d8fd0899f8d8d4217450d151d4704e8bb1b45787ea668b40703"
+  },
+  "after/files-large-grid.png": {
+    "bytes": 70758,
+    "sha256": "5485fc1bbba29f01f7c3ed2b01c67955f04946b4ef16b1a7bdf57616f64b4bc9"
+  },
+  "after/delete-bucket.png": {
+    "bytes": 85674,
+    "sha256": "971b9125b4ebe1670ac37b0718afcd724c965bc74faa781113f699ceceb6cf88"
+  },
+  "after/profiles.png": {
+    "bytes": 60282,
+    "sha256": "96564226199086cc4b3c13e325c103de0b18f9b1a19af6156ccaa589efd2b735"
+  },
+  "after/conflict.png": {
+    "bytes": 87437,
+    "sha256": "27e36bcf1427c1c846b1f47e5fd31b45a3af925e6e83a64158ac7d45a53c0a6f"
+  },
+  "after/cors.png": {
+    "bytes": 69772,
+    "sha256": "a789b2cab1ef40a1f9b4933fd755242ed0b8eee8bbc03dc58f6ebd8b86f35536"
+  },
+  "after/settings-dark.png": {
+    "bytes": 59813,
+    "sha256": "3aa1e7e732bf6cd98749eabdfb67e0246b2d4a4055e089f39cec2f0796ca5d58"
+  },
+  "after/welcome.png": {
+    "bytes": 49994,
+    "sha256": "93b3b4c584a8764ce1c4e7f0863c617077bffc410b1275a7bf585f47fa3ea489"
+  }
+}
