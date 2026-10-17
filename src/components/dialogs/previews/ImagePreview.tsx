@@ -27,11 +27,12 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
       setIsLoading(false)
     }
     img.src = url
+    return () => { img.onload = null; img.onerror = null }
   }, [url])
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-full min-h-[400px]">
+      <div className="flex items-center justify-center h-full min-h-0">
         <div className="text-center">
           <Icons.loading className="h-8 w-8 animate-spin mx-auto mb-2" />
           <p className="text-sm text-muted-foreground">Loading image...</p>
@@ -42,7 +43,7 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-full min-h-[400px]">
+      <div className="flex items-center justify-center h-full min-h-0">
         <div className="text-center">
           <Icons.image className="h-12 w-12 mx-auto mb-2 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">{error}</p>
@@ -52,7 +53,7 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
   }
 
   return (
-    <div className="relative h-full min-h-[400px] bg-muted/20 rounded-lg overflow-hidden">
+    <div className="relative h-full min-h-0 bg-muted/20 rounded-lg overflow-hidden">
       <TransformWrapper
         initialScale={1}
         minScale={0.1}
@@ -64,10 +65,11 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
         {({ zoomIn, zoomOut, resetTransform }) => (
           <>
             {/* Zoom Controls */}
-            <div className="absolute top-4 right-4 z-10 flex flex-col gap-2">
+            <div className="absolute top-3 right-3 z-10 flex gap-1 rounded-md border bg-background p-1">
               <Button
                 size="sm"
-                variant="secondary"
+                variant="ghost"
+                className="h-7 w-7 p-0"
                 onClick={() => zoomIn()}
                 title="Zoom In"
               >
@@ -75,7 +77,8 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
               </Button>
               <Button
                 size="sm"
-                variant="secondary"
+                variant="ghost"
+                className="h-7 w-7 p-0"
                 onClick={() => zoomOut()}
                 title="Zoom Out"
               >
@@ -83,7 +86,8 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
               </Button>
               <Button
                 size="sm"
-                variant="secondary"
+                variant="ghost"
+                className="h-7 w-7 p-0"
                 onClick={() => resetTransform()}
                 title="Reset Zoom"
               >
@@ -93,7 +97,7 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
 
             {/* Image Info */}
             {imageDimensions && (
-              <div className="absolute bottom-4 left-4 z-10 bg-background/90 px-3 py-2 rounded-md text-xs">
+              <div className="absolute bottom-3 left-3 z-10 bg-background/90 px-2 py-1 rounded-md text-xs">
                 {imageDimensions.width} × {imageDimensions.height}
               </div>
             )}

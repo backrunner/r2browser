@@ -1,3 +1,5 @@
+import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import React, { useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { save } from '@tauri-apps/plugin-dialog'
@@ -11,7 +13,7 @@ import { Separator } from '@/components/ui/separator'
 import { FileList } from '@/components/file-explorer/FileList'
 import { SortingControls } from '@/components/file-explorer/SortingControls'
 import { SearchFiltersPanel } from '@/components/file-explorer/SearchFilters'
-import { applySearchFilters, defaultFilters, type SearchFilters } from '@/components/file-explorer/search-filter-utils'
+import { applySearchFilters, countActiveFilters, defaultFilters, type SearchFilters } from '@/components/file-explorer/search-filter-utils'
 import { logUserAction, logError } from '../lib/logger'
 import { FileItem, FileDropPayload } from '@/types'
 import { generateUniqueFileName } from '@/components/dialogs/file-conflict-utils'
@@ -27,10 +29,11 @@ const FilePreviewDialog = lazy(() => import('@/components/dialogs/FilePreviewDia
 const NewFolderDialog = lazy(() => import('@/components/dialogs/NewFolderDialog').then(m => ({ default: m.NewFolderDialog })))
 const RenameDialog = lazy(() => import('@/components/dialogs/RenameDialog').then(m => ({ default: m.RenameDialog })))
 const DeleteConfirmDialog = lazy(() => import('@/components/dialogs/DeleteConfirmDialog').then(m => ({ default: m.DeleteConfirmDialog })))
-const SettingsDialog = lazy(() => import('@/components/dialogs/SettingsDialog').then(m => ({ default: m.SettingsDialog })))
 const FileConflictDialog = lazy(() => import('@/components/dialogs/FileConflictDialog').then(m => ({ default: m.FileConflictDialog })))
 
-export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () => void }) {
+export function FileManagerPage() {
+  const { t } = useTranslation()
+  const explorerRef = useRef<HTMLElement>(null)
   const { sessionId } = useParams<{ sessionId: string }>()
   const navigate = useNavigate()
   const location = useLocation()
@@ -68,7 +71,40 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
     redo,
     canUndo,
     canRedo
-  } = useAppStore()
+  } = useAppStore(useShallow(state => ({
+    isInitialized: state.isInitialized,
+    sessions: state.sessions,
+    currentSession: state.currentSession,
+    currentPath: state.currentPath,
+    files: state.files,
+    selectedFiles: state.selectedFiles,
+    isLoading: state.isLoading,
+    viewMode: state.viewMode,
+    searchQuery: state.searchQuery,
+    sortBy: state.sortBy,
+    sortOrder: state.sortOrder,
+    navigateToPath: state.navigateToPath,
+    goUp: state.goUp,
+    selectFile: state.selectFile,
+    selectFiles: state.selectFiles,
+    loadFiles: state.loadFiles,
+    autoRecoverTasks: state.autoRecoverTasks,
+    createFolder: state.createFolder,
+    setViewMode: state.setViewMode,
+    setSearchQuery: state.setSearchQuery,
+    setSortBy: state.setSortBy,
+    setSortOrder: state.setSortOrder,
+    copyFiles: state.copyFiles,
+    cutFiles: state.cutFiles,
+    pasteFiles: state.pasteFiles,
+    hasClipboardContent: state.hasClipboardContent,
+    recordSessionAccess: state.recordSessionAccess,
+    pushOperation: state.pushOperation,
+    undo: state.undo,
+    redo: state.redo,
+    canUndo: state.canUndo,
+    canRedo: state.canRedo,
+  })))
 
   // Compute disabled states for nav buttons
   const canGoUp = !!currentPath && currentPath.split('/').filter(Boolean).length > 0
@@ -81,7 +117,6 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
   const [renameFile, setRenameFile] = useState<FileItem | null>(null)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [filesToDelete, setFilesToDelete] = useState<FileItem[]>([])
-  const [showSettingsDialog, setShowSettingsDialog] = useState(false)
   const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null)
   const enqueueUploads = useAppStore((s) => s.enqueueUploads)
   const [showDropOverlay, setShowDropOverlay] = useState(false)
@@ -89,6 +124,19 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
   const suppressDomDropRef = useRef(false)
   const dragCounter = useRef(0)
   const accessRecordedSessionRef = useRef<string | null>(null)
+  const dialogContextRef = useRef<{ sessionId: string; path: string; revision: number } | null>(null)
+  const captureDialogContext = () => {
+    const state = useAppStore.getState()
+    dialogContextRef.current = state.currentSession ? { sessionId: state.currentSession.id, path: state.currentPath, revision: state.sessionRevision } : null
+  }
+  const requireDialogContext = () => {
+    const context = dialogContextRef.current
+    const state = useAppStore.getState()
+    if (!context || state.currentSession?.id !== context.sessionId || state.currentPath !== context.path || state.sessionRevision !== context.revision) {
+      throw new Error('The connection or folder changed. Close this dialog and try again.')
+    }
+    return context
+  }
   const setSuppressDomDrop = useCallback((value: boolean) => {
     suppressDomDropRef.current = value
     setSuppressDomDropState(value)
@@ -103,7 +151,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
     suggestedName: string
   }>>([])
   const [conflictIndex, setConflictIndex] = useState(0)
-  const [pendingUploads, setPendingUploads] = useState<{ files: File[]; path: string } | null>(null)
+  const [pendingUploads, setPendingUploads] = useState<{ files: File[]; path: string; sessionId: string } | null>(null)
   const [resolvedFiles, setResolvedFiles] = useState<Map<string, { action: 'skip' | 'overwrite' | 'rename'; newName?: string }>>(new Map())
 
   useEffect(() => {
@@ -283,6 +331,9 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
   }
 
   const handleFilesMove = async (_files: FileItem[], _targetPath: string) => {
+    const operationSessionId = useAppStore.getState().currentSession?.id
+    if (!operationSessionId) return
+    const connectionChanged = () => useAppStore.getState().currentSession?.id !== operationSessionId
     await logUserAction('Move files', { fileCount: _files.length, targetPath: _targetPath })
 
     try {
@@ -290,6 +341,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       const movedEntries: Array<{ sourceKey: string; destKey: string }> = []
 
       for (const file of _files) {
+        if (connectionChanged()) throw new Error('The connection changed. Remaining moves were stopped.')
         // Calculate the new key
         const fileName = file.name
         const newKey = normalizedTargetPath ? `${normalizedTargetPath}/${fileName}` : fileName
@@ -308,7 +360,8 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
         }
       }
 
-      await loadFiles(currentPath)
+      if (connectionChanged()) return
+      await loadFiles(useAppStore.getState().currentPath)
 
       if (movedEntries.length > 0) {
         pushOperation({
@@ -334,10 +387,12 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
     })
     const path = normalizePath(_targetPath || currentPath)
     await logUserAction('Normalized target path for drop', { normalizedPath: path })
-    await enqueueUploads(_files, path)
+    await handleUploadFiles(_files, path)
   }
 
   const handleDownload = async (_files: FileItem[]) => {
+    const downloadSessionId = currentSession?.id
+    if (!downloadSessionId) return
     await logUserAction('handleDownload called', { fileCount: _files.length, files: _files.map(f => ({ name: f.name, key: f.key, type: f.type })) })
 
     const { askDownloadLocation, getDefaultDownloadFolder } = usePreferencesStore.getState()
@@ -388,7 +443,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
           if (savePath) {
             await logUserAction('Starting download', { fileName: file.name, fileKey: file.key, savePath })
             try {
-              await useAppStore.getState().downloadFile(file.key, savePath)
+              await useAppStore.getState().downloadFile(file.key, savePath, downloadSessionId)
               await logUserAction('Download completed successfully', { fileName: file.name, savePath })
             } catch (downloadError) {
               await logUserAction('Download failed for file', {
@@ -415,12 +470,15 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
   }
 
   const handleRename = async (file: FileItem) => {
-    await logUserAction('Rename file', { fileName: file.name })
+    captureDialogContext()
     setRenameFile(file)
     setShowRenameDialog(true)
+    await logUserAction('Rename file', { fileName: file.name })
   }
 
   const handleRenameConfirm = async (newName: string) => {
+    const operationSessionId = requireDialogContext().sessionId
+    const connectionChanged = () => useAppStore.getState().currentSession?.id !== operationSessionId
     if (!renameFile) return
 
     try {
@@ -430,7 +488,8 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
         const targetPrefix = parentPath ? `${parentPath}/${newName}/` : `${newName}/`
         const movedEntries = await useAppStore.getState().movePrefixContents(sourcePrefix, targetPrefix, true)
 
-        await loadFiles(currentPath)
+        if (connectionChanged()) return
+        await loadFiles(useAppStore.getState().currentPath)
 
         if (movedEntries.length > 0) {
           pushOperation({
@@ -455,6 +514,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       // Use moveObject to rename (move to new key) with skipRefresh
       await useAppStore.getState().moveObject(renameFile.key, newKey, true)
 
+      if (connectionChanged()) return
       // Update the file item in the list
       useAppStore.getState().updateFileInList(renameFile.key, {
         key: newKey,
@@ -486,16 +546,20 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       })
 
       await logUserAction('Rename failed', { error: errorMessage })
+      throw error
     }
   }
 
   const handleDelete = async (_files: FileItem[]) => {
-    await logUserAction('Delete files requested', { fileCount: _files.length, files: _files.map(f => ({ name: f.name, type: f.type })) })
+    captureDialogContext()
     setFilesToDelete(_files)
     setShowDeleteDialog(true)
+    await logUserAction('Delete files requested', { fileCount: _files.length })
   }
 
   const handleDeleteConfirm = async () => {
+    const operationSessionId = requireDialogContext().sessionId
+    const connectionChanged = () => useAppStore.getState().currentSession?.id !== operationSessionId
     try {
       const fileKeys = filesToDelete.filter(f => f.type === 'file').map(f => f.key)
       const folderKeys = filesToDelete.filter(f => f.type === 'folder').map(f => f.key)
@@ -508,21 +572,13 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
 
       // Delete folders
       for (const folderKey of folderKeys) {
+        if (connectionChanged()) throw new Error('The connection changed. Remaining deletions were stopped.')
         await useAppStore.getState().deleteFolder(folderKey)
       }
 
+      if (connectionChanged()) return
       // Clear selection
       useAppStore.getState().clearSelection()
-
-      pushOperation({
-        type: 'delete',
-        description: `Delete ${filesToDelete.length} item(s)`,
-        data: {
-          delete: {
-            deletedKeys: filesToDelete.map((file) => file.key),
-          },
-        },
-      })
 
       await logUserAction('Files deleted', { fileCount: filesToDelete.length })
     } catch (error) {
@@ -536,6 +592,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       })
 
       await logUserAction('Delete failed', { error: errorMessage })
+      throw error
     }
   }
 
@@ -547,11 +604,13 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
   }
 
   const handleCreateFolder = async () => {
+    captureDialogContext()
     setShowNewFolderDialog(true)
   }
 
   const handleCreateFolderConfirm = async (folderName: string) => {
-    const base = currentPath ? (currentPath.endsWith('/') ? currentPath.slice(0, -1) : currentPath) : ''
+    const { path } = requireDialogContext()
+    const base = path ? (path.endsWith('/') ? path.slice(0, -1) : path) : ''
     const prefix = `${base ? base + '/' : ''}${folderName}/`
 
     try {
@@ -565,14 +624,18 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
         title: 'Failed to create folder',
         description: errorMessage,
       })
+      throw error
     }
   }
 
   const handleUpload = async () => {
+    captureDialogContext()
     setShowUploadDialog(true)
   }
 
   const handleUploadFiles = async (_files: File[], _path: string) => {
+    if (!currentSession || useAppStore.getState().currentSession?.id !== currentSession.id) return
+    captureDialogContext()
     // Check for conflicts with existing files
     const existingFileNames = files.filter(f => f.type === 'file').map(f => f.name)
     const conflictingFiles: Array<{
@@ -604,12 +667,12 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       // Show conflict dialog
       setConflicts(conflictingFiles)
       setConflictIndex(0)
-      setPendingUploads({ files: _files, path: normalizePath(_path || currentPath) })
+      setPendingUploads({ files: _files, path: normalizePath(_path), sessionId: currentSession.id })
       setResolvedFiles(new Map())
       setShowConflictDialog(true)
     } else {
       // No conflicts, proceed with upload
-      await enqueueUploads(_files, normalizePath(_path || currentPath))
+      await enqueueUploads(_files, normalizePath(_path))
     }
   }
 
@@ -622,6 +685,8 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       setResolvedFiles(new Map())
       return
     }
+    requireDialogContext()
+    if (useAppStore.getState().currentSession?.id !== pendingUploads.sessionId) throw new Error('The connection changed. Select the files again.')
 
     const newResolved = new Map(resolvedFiles)
     const currentConflict = conflicts[conflictIndex]
@@ -634,7 +699,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       for (let i = conflictIndex; i < conflicts.length; i++) {
         const conflict = conflicts[i]
         if (resolution === 'rename') {
-          const existingNames = [...files.map((file) => file.name), ...getResolvedRenameNames()]
+          const existingNames = [...files.map((file) => file.name), ...pendingUploads.files.map(file => file.name), ...getResolvedRenameNames()]
           newResolved.set(conflict.sourceFile.name, {
             action: 'rename',
             newName: generateUniqueFileName(conflict.sourceFile.name, existingNames),
@@ -653,7 +718,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
     } else {
       // Handle single conflict
       if (resolution === 'rename') {
-        const existingNames = [...files.map((file) => file.name), ...getResolvedRenameNames()]
+        const existingNames = [...files.map((file) => file.name), ...pendingUploads.files.map(file => file.name), ...getResolvedRenameNames()]
         newResolved.set(currentConflict.sourceFile.name, {
           action: 'rename',
           newName: generateUniqueFileName(currentConflict.sourceFile.name, existingNames),
@@ -763,9 +828,9 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
     const currentKey = selectedFiles.length > 0 ? selectedFiles[selectedFiles.length - 1] : null
     const currentIndex = currentKey ? filteredFiles.findIndex(f => f.key === currentKey) : -1
 
-    // Calculate grid columns for grid view (approximate based on container width)
-    // In grid view, we assume 4-6 columns depending on screen size
-    const columnsInGrid = viewMode === 'grid' ? 4 : 1
+    // The virtualized grid reports the same column count used to render each row.
+    const grid = explorerRef.current?.querySelector('[data-grid-columns]')
+    const columnsInGrid = Number(grid?.getAttribute('data-grid-columns')) || 1
 
     let newIndex = currentIndex
 
@@ -922,7 +987,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
     <div className="h-full flex flex-col bg-background">
       {/* Header */}
       <header className="border-b border-border bg-card select-none">
-        <div className="flex items-center justify-between gap-3 px-3 py-2">
+        <div className="explorer-toolbar">
           <div className="flex min-w-0 flex-1 items-center">
             <div className="flex items-center gap-2">
               <Button
@@ -930,7 +995,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
                 size="sm"
                 className="h-8 px-2"
                 onClick={() => navigate('/')}
-                title="Home"
+                title={t('fileManager.home')}
               >
                 <Icons.home className="h-4 w-4" />
               </Button>
@@ -939,7 +1004,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
                 size="sm"
                 className="h-8 px-2"
                 onClick={() => goUp()}
-                title="Back to parent"
+                title={t('fileManager.backToParent')}
                 disabled={!canGoUp}
               >
                 <Icons.back className="h-4 w-4" />
@@ -956,14 +1021,15 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <div className="relative">
+          <div className="explorer-actions">
+            <div className="explorer-search relative">
               <Icons.search className="absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
               <Input
-                placeholder="Search files..."
+                aria-label={t('fileManager.searchPlaceholder')}
+                placeholder={t('fileManager.searchPlaceholder')}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-36 lg:w-48 h-8 text-sm pl-8"
+                className="w-full h-8 text-sm pl-8"
               />
             </div>
 
@@ -981,7 +1047,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
               onClick={handleRefresh}
               disabled={isLoading}
               className="h-8 px-2"
-              title="Refresh"
+              title={t('common.refresh')}
             >
               <Icons.refresh className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
             </Button>
@@ -991,7 +1057,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
               size="sm"
               onClick={() => setViewMode(viewMode === 'list' ? 'grid' : 'list')}
               className="h-8 px-2"
-              title={viewMode === 'list' ? 'Grid view' : 'List view'}
+              title={t(viewMode === 'list' ? 'fileManager.gridView' : 'fileManager.listView')}
             >
               {viewMode === 'list' ? (
                 <Icons.grid className="h-4 w-4" />
@@ -1009,13 +1075,13 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
 
 
 
-            <Button variant="ghost" size="sm" className="h-8 px-2" title="Settings" onClick={() => setShowSettingsDialog(true)}>
-              <Icons.settings className="h-4 w-4" />
+            <Button variant="ghost" size="sm" className="h-8 px-2" title={t('fileManager.newFolder')} aria-label={t('fileManager.newFolder')} onClick={handleCreateFolder}>
+              <Icons.folder className="h-4 w-4" />
             </Button>
 
             {/* Primary Upload button at end of bar */}
             <Button size="sm" className="h-8" onClick={handleUpload}>
-              <Icons.upload className="h-4 w-4 mr-2" /> Upload
+              <Icons.upload className="h-4 w-4 mr-2" /> {t('common.upload')}
             </Button>
           </div>
         </div>
@@ -1025,7 +1091,8 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
 
       {/* Main Content */}
       <main
-        className="flex-1 overflow-hidden"
+        ref={explorerRef}
+        className="relative flex-1 min-h-0 overflow-hidden"
         onDragEnter={async (e) => {
           if (e.dataTransfer?.types?.includes('Files')) {
             e.preventDefault()
@@ -1077,7 +1144,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
           <div className="absolute inset-0 z-10 grid place-items-center bg-background/80 backdrop-blur-sm">
             <div className="px-6 py-4 rounded-lg border-2 border-dashed border-primary/50 bg-card/80 shadow-sm text-center select-none">
               <Icons.upload className="h-6 w-6 mx-auto mb-2 text-primary" />
-              <div className="text-sm text-muted-foreground">Drop to upload</div>
+              <div className="text-sm text-muted-foreground">{t('fileManager.dropToUpload')}</div>
             </div>
           </div>
         )}
@@ -1104,6 +1171,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
           onRefresh={handleRefresh}
           isLoading={isLoading}
           searchQuery={searchQuery}
+          isFiltering={countActiveFilters(searchFilters) > 0}
         />
       </main>
 
@@ -1111,8 +1179,8 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
       <footer className="border-t border-border bg-muted/30 px-3 py-1.5 select-none">
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="truncate">Path: /{currentPath}</span>
-            <span className="opacity-50">•</span>
+            <span className="truncate" title={`/${currentPath}`}>/{currentPath || currentSession.config.bucket_name}</span>
+            <span className="h-3 w-px bg-border" aria-hidden="true" />
             <span>
               {currentSession.config.type === 'r2' ? 'Cloudflare R2' : 'S3 Compatible'}
             </span>
@@ -1120,9 +1188,9 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
 
           <div className="flex items-center gap-3">
             <span>
-              {filteredFiles.length} items{selectedFiles.length > 0 && ` (${selectedFiles.length} selected)`}
+              {t(selectedFiles.length > 0 ? 'fileManager.itemsSelected' : 'fileManager.itemsCount', { count: filteredFiles.length, selected: selectedFiles.length })}
             </span>
-            {isLoading && <span className="opacity-50">•</span>}
+            {isLoading && <span className="h-3 w-px bg-border" aria-hidden="true" />}
             {isLoading && (
               <>
                 <Icons.loading className="h-3 w-3 animate-spin" />
@@ -1141,7 +1209,7 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
             open={showUploadDialog}
             onOpenChange={setShowUploadDialog}
             currentPath={currentPath}
-            onUpload={handleUploadFiles}
+            onUpload={(files, path) => { requireDialogContext(); return handleUploadFiles(files, path) }}
           />
         )}
 
@@ -1181,15 +1249,6 @@ export function FileManagerPage({ onCheckForUpdates }: { onCheckForUpdates: () =
             open={showDeleteDialog}
             onOpenChange={setShowDeleteDialog}
             onConfirm={handleDeleteConfirm}
-          />
-        )}
-
-        {/* Settings Dialog */}
-        {showSettingsDialog && (
-          <SettingsDialog
-            onCheckForUpdates={onCheckForUpdates}
-            open={showSettingsDialog}
-            onOpenChange={setShowSettingsDialog}
           />
         )}
 

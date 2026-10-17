@@ -58,7 +58,7 @@
   },
   "welcome": {
     "title": "连接",
-    "subtitle": "打开已保存的连接，或连接新的存储桶。",
+    "subtitle": "管理已保存的连接与 Cloudflare 存储桶",
     "setupProfile": "添加账户",
     "newConnection": "新建连接",
     "addConnection": "添加新连接",
@@ -115,7 +115,10 @@
     "usingAccount": "使用账户：{{account}}",
     "noSessions": "暂无可用会话",
     "openInNewWindow": "在新窗口中打开",
-    "loadingSession": "加载会话中..."
+    "loadingSession": "加载会话中...",
+    "provider": "存储服务商",
+    "endpointLabel": "服务地址",
+    "regionLabel": "区域"
   },
   "profile": {
     "profileName": "配置文件名称",
@@ -170,7 +173,16 @@
     "renameFailed": "重命名失败",
     "createFolderFailed": "创建文件夹失败",
     "deleteFailed": "删除失败",
-    "pasteFailed": "粘贴失败"
+    "pasteFailed": "粘贴失败",
+    "status": {
+      "pending": "等待中",
+      "uploading": "上传中",
+      "downloading": "下载中",
+      "paused": "已暂停",
+      "completed": "已完成",
+      "error": "失败"
+    },
+    "dismissFailed": "无法移除任务"
   },
   "upload": {
     "title": "上传文件",
@@ -197,7 +209,7 @@
   },
   "folder": {
     "newFolderTitle": "新建文件夹",
-    "newFolderDescription": "在当前位置创建新文件夹。文件夹由隐藏的占位对象表示，在删除文件夹之前将被保留。",
+    "newFolderDescription": "在当前位置创建文件夹",
     "folderName": "文件夹名称",
     "pathDisplay": "路径：{{path}}",
     "nameRequired": "文件夹名称为必填项",
@@ -290,7 +302,12 @@
     "storageSyncEnabledMessage": "加密配置现在会优先使用 iCloud 存储。",
     "storageSyncDisabledMessage": "加密配置现在只保存在本地存储中。",
     "storageSyncWaitingForIcloud": "偏好已保存。在 iCloud Drive 可用之前，配置会继续保存在本地。",
-    "storageSyncLoadFailed": "加载当前存储同步状态失败。"
+    "storageSyncLoadFailed": "加载当前存储同步状态失败。",
+    "updateChannel": "更新渠道",
+    "stable": "稳定版",
+    "beta": "测试版",
+    "stableDescription": "适合日常使用的正式版本",
+    "betaDescription": "接收测试版本和更新的稳定版本，切换渠道不会降级当前版本"
   },
   "sort": {
     "name": "名称",
@@ -321,7 +338,9 @@
     "last7Days": "最近 7 天",
     "last30Days": "最近 30 天",
     "last90Days": "最近 90 天",
-    "lastYear": "最近一年"
+    "lastYear": "最近一年",
+    "minSize": "最小大小",
+    "maxSize": "最大大小"
   },
   "cors": {
     "title": "管理 CORS - {{bucket}}",
@@ -335,7 +354,9 @@
     "headersPlaceholder": "Content-Type, Authorization, *",
     "maxAge": "最大存活时间（秒）",
     "addRule": "添加规则",
-    "saveChanges": "保存更改"
+    "saveChanges": "保存更改",
+    "heading": "跨域访问",
+    "invalidRule": "每条规则需要来源和至少一种请求方法，缓存时间必须是非负整数"
   },
   "deleteBucket": {
     "typeToConfirm": "输入 \"{{name}}\" 以确认删除"
@@ -376,5 +397,20 @@
     "gigabytes": "GB",
     "terabytes": "TB",
     "speed": "{{value}}/秒"
+  },
+  "files": {
+    "name": "名称",
+    "size": "大小",
+    "type": "类型",
+    "modified": "修改时间",
+    "folder": "文件夹",
+    "loading": "正在加载文件…",
+    "noResults": "没有找到结果",
+    "noMatch": "没有匹配“{{query}}”的文件",
+    "noFilterMatch": "没有符合当前筛选条件的文件",
+    "adjustSearch": "尝试调整搜索词或筛选条件",
+    "empty": "此文件夹为空",
+    "emptyHint": "上传文件或创建文件夹，开始管理内容",
+    "emptyFile": "此文件为空"
   }
 }

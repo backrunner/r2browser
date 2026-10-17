@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
@@ -12,11 +13,6 @@ interface SortingControlsProps {
   onSortOrderChange: (order: SortOrder) => void
 }
 
-const sortByLabels: Record<SortBy, string> = {
-  name: 'Name',
-  size: 'Size',
-  modified: 'Date Modified',
-}
 
 export function SortingControls({
   sortBy,
@@ -24,6 +20,8 @@ export function SortingControls({
   onSortByChange,
   onSortOrderChange,
 }: SortingControlsProps) {
+  const { t } = useTranslation()
+  const sortByLabels: Record<SortBy, string> = { name: t('sort.name'), size: t('sort.size'), modified: t('sort.dateModified') }
   const toggleSortOrder = () => {
     onSortOrderChange(sortOrder === 'asc' ? 'desc' : 'asc')
   }
@@ -67,7 +65,7 @@ export function SortingControls({
         size="sm"
         className="h-8 w-8 p-0"
         onClick={toggleSortOrder}
-        title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+        title={t(sortOrder === 'asc' ? 'sort.ascending' : 'sort.descending')}
       >
         {sortOrder === 'asc' ? (
           <Icons.sortAsc className="h-4 w-4" />

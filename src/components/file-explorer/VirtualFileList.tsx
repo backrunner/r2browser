@@ -1,10 +1,11 @@
-import { useMemo, type CSSProperties, type MouseEvent } from 'react'
-import { List, type RowComponentProps } from 'react-window'
+import { useEffect, useMemo, type CSSProperties, type MouseEvent } from 'react'
+import { List, useListCallbackRef, type RowComponentProps } from 'react-window'
 import { AutoSizer } from 'react-virtualized-auto-sizer'
 import { format } from 'date-fns'
+import { useTranslation } from 'react-i18next'
 import { Icons } from '@/components/ui/icons'
 import { FileItem } from '@/types'
-import { getFileTypeLabel } from '@/lib/file'
+import { formatFileSize, getFileTypeLabel } from '@/lib/file'
 import { FileContextMenu } from './FileContextMenu'
 import { useDragAndDrop } from '@/hooks/use-drag-and-drop'
 
@@ -32,6 +33,7 @@ interface VirtualFileListProps {
   onUpload?: () => void
   onRefresh?: () => void
   suppressDrop?: boolean
+  isFiltering?: boolean
   searchQuery?: string
 }
 
@@ -62,7 +64,7 @@ type FileRowProps = RowComponentProps<FileRowData>
 
 const getFileIcon = (file: FileItem) => {
   if (file.type === 'folder') {
-    return <Icons.folder className="h-5 w-5 text-muted-foreground" />
+    return <Icons.folder className="h-4 w-4 text-muted-foreground" />
   }
 
   const extension = file.name.split('.').pop()?.toLowerCase()
@@ -73,34 +75,27 @@ const getFileIcon = (file: FileItem) => {
     case 'gif':
     case 'webp':
     case 'svg':
-      return <Icons.image className="h-5 w-5 text-green-600" />
+      return <Icons.image className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
     case 'mp4':
     case 'avi':
     case 'mov':
     case 'wmv':
     case 'flv':
-      return <Icons.video className="h-5 w-5 text-purple-600" />
+      return <Icons.video className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
     case 'mp3':
     case 'wav':
     case 'flac':
     case 'aac':
-      return <Icons.music className="h-5 w-5 text-orange-600" />
+      return <Icons.music className="h-4 w-4 text-amber-600 dark:text-amber-400" />
     case 'txt':
     case 'md':
     case 'json':
     case 'xml':
     case 'csv':
-      return <Icons.fileText className="h-5 w-5 text-zinc-600" />
+      return <Icons.fileText className="h-4 w-4 text-muted-foreground" />
     default:
-      return <Icons.file className="h-5 w-5 text-zinc-600" />
+      return <Icons.file className="h-4 w-4 text-muted-foreground" />
   }
-}
-
-const formatFileSize = (bytes?: number) => {
-  if (!bytes) return '-'
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(1024))
-  return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${sizes[i]}`
 }
 
 const FileRow = ({
@@ -128,6 +123,7 @@ const FileRow = ({
   isDropTarget,
   isDraggedFile,
 }: FileRowProps) => {
+  const { t } = useTranslation()
   const file = files[index]
 
   if (!file) return null
@@ -164,7 +160,9 @@ const FileRow = ({
         {...ariaAttributes}
         style={style}
         data-file-item
-        className={`grid grid-cols-12 gap-4 pl-6 pr-4 hover:bg-accent cursor-pointer transition-colors group border-b border-border/50 select-none ${
+        aria-selected={isSelected}
+        title={file.name}
+        className={`explorer-columns explorer-row hover:bg-accent cursor-default transition-colors group select-none ${
           isSelected ? 'bg-accent' : ''
         } ${isDragged ? 'opacity-50' : ''} ${
           isTarget ? 'bg-primary/10 border-l-2 border-primary' : ''
@@ -177,7 +175,7 @@ const FileRow = ({
       >
         <div className="col-span-6 flex items-center space-x-3 min-w-0">
           {getFileIcon(file)}
-          <span className="font-medium truncate">{file.name}</span>
+          <span className="truncate">{file.name}</span>
         </div>
 
         <div className="col-span-2 flex items-center text-sm text-muted-foreground">
@@ -185,7 +183,7 @@ const FileRow = ({
         </div>
 
         <div className="col-span-2 flex items-center text-sm text-muted-foreground">
-          {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType) : 'Folder'}
+          {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType) : t('files.folder')}
         </div>
 
         <div className="col-span-2 flex items-center text-sm text-muted-foreground">
@@ -218,7 +216,15 @@ export function VirtualFileList({
   onRefresh,
   suppressDrop = false,
   searchQuery = '',
+  isFiltering = false,
 }: VirtualFileListProps) {
+  const { t } = useTranslation()
+  const [list, setList] = useListCallbackRef(null)
+  const selectedKey = selectedFiles.length === 1 ? selectedFiles[0] : undefined
+  useEffect(() => {
+    const index = files.findIndex(file => file.key === selectedKey)
+    if (index >= 0) list?.scrollToRow({ index, align: 'auto' })
+  }, [files, selectedKey, list])
   const { getDragProps, getDraggableProps, isDropTarget, isDraggedFile } = useDragAndDrop({
     onFilesMove,
     onFilesDrop: suppressDrop ? undefined : onFilesDrop,
@@ -283,14 +289,14 @@ export function VirtualFileList({
       <div className="flex items-center justify-center py-12 select-none">
         <div className="text-center">
           <Icons.loading className="h-8 w-8 animate-spin mx-auto mb-4" />
-          <p className="text-muted-foreground">Loading files...</p>
+          <p className="text-muted-foreground">{t('files.loading')}</p>
         </div>
       </div>
     )
   }
 
   if (files.length === 0) {
-    const isSearching = searchQuery.trim().length > 0
+    const isSearching = searchQuery.trim().length > 0 || isFiltering
 
     return (
       <FileContextMenu
@@ -308,20 +314,20 @@ export function VirtualFileList({
             {isSearching ? (
               <>
                 <Icons.search className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-                <p className="text-muted-foreground font-medium">No results found</p>
+                <p className="text-muted-foreground font-medium">{t('files.noResults')}</p>
                 <p className="text-sm text-muted-foreground mt-2">
-                  No files match "{searchQuery}"
+                  {searchQuery ? t('files.noMatch', { query: searchQuery }) : t('files.noFilterMatch')}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Try adjusting your search query
+                  {t('files.adjustSearch')}
                 </p>
               </>
             ) : (
               <>
                 <Icons.folder className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-                <p className="text-muted-foreground font-medium">This folder is empty</p>
+                <p className="text-muted-foreground font-medium">{t('files.empty')}</p>
                 <p className="text-sm text-muted-foreground mt-2">
-                  Right-click to upload files or create folders
+                  {t('files.emptyHint')}
                 </p>
               </>
             )}
@@ -343,20 +349,21 @@ export function VirtualFileList({
       onRefresh={onRefresh}
     >
       <div className="h-full flex flex-col" {...getDragProps('')}>
-        <div className="grid grid-cols-12 gap-4 p-3 text-sm font-medium text-muted-foreground bg-muted/30 border-b select-none">
-          <div className="col-span-6">Name</div>
-          <div className="col-span-2">Size</div>
-          <div className="col-span-2">Type</div>
-          <div className="col-span-2">Modified</div>
+        <div className="explorer-columns explorer-heading select-none">
+          <div className="col-span-6">{t('files.name')}</div>
+          <div className="col-span-2">{t('files.size')}</div>
+          <div className="col-span-2">{t('files.type')}</div>
+          <div className="col-span-2">{t('files.modified')}</div>
         </div>
 
-        <div className="flex-1">
+        <div className="flex-1 min-h-0">
           <AutoSizer
             renderProp={({ height = 0, width = 0 }) => (
               <List
+                listRef={setList}
                 defaultHeight={height}
                 rowCount={files.length}
-                rowHeight={56}
+                rowHeight={42}
                 rowProps={itemData}
                 rowComponent={FileRow}
                 style={{ height, width } satisfies CSSProperties}

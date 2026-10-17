@@ -68,7 +68,7 @@ export function NewFolderDialog({ open, onOpenChange, currentPath, onCreate }: N
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={value => { if (!isSubmitting) onOpenChange(value) }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center space-x-2">
@@ -80,26 +80,28 @@ export function NewFolderDialog({ open, onOpenChange, currentPath, onCreate }: N
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-2">
+        <form id="new-folder-form" onSubmit={event => { event.preventDefault(); if (!isSubmitting) void handleSubmit() }} className="space-y-2">
           <Input
+            aria-label={t('folder.folderName')}
+            disabled={isSubmitting}
             placeholder={t('folder.folderName')}
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoFocus
           />
-          <div className="text-xs text-muted-foreground select-none">
+          <div className="text-xs text-muted-foreground break-all select-none">
             {t('folder.pathDisplay', { path: fullPathPreview })}
           </div>
-          {(error || validationError) && (
+          {(error || (name && validationError)) && (
             <div className="text-xs text-red-500 select-none">{error || validationError}</div>
           )}
-        </div>
+        </form>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={handleSubmit} disabled={!!validationError || isSubmitting}>
+          <Button type="submit" form="new-folder-form" disabled={!!validationError || isSubmitting}>
             {isSubmitting ? t('common.creating') : t('common.create')}
           </Button>
         </DialogFooter>

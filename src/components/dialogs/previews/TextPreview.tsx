@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import Prism from 'prismjs'
-import 'prismjs/themes/prism-tomorrow.css'
+import './text-preview.css'
 // Import common language support
 import 'prismjs/components/prism-javascript'
 import 'prismjs/components/prism-typescript'
@@ -28,9 +29,12 @@ interface TextPreviewProps {
 }
 
 export function TextPreview({ content, fileName }: TextPreviewProps) {
+  const { t } = useTranslation()
   const [highlightedCode, setHighlightedCode] = useState<string>('')
   const [lineCount, setLineCount] = useState<number>(0)
   const [isBinary, setIsBinary] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const [copyError, setCopyError] = useState(false)
 
   function escapeHtml(text: string): string {
     const div = document.createElement('div')
@@ -48,7 +52,7 @@ export function TextPreview({ content, fileName }: TextPreviewProps) {
     setIsBinary(false)
     const language = getLanguageFromExtension(fileName)
     const lines = content.split('\n')
-    setLineCount(lines.length)
+    setLineCount(content ? lines.length : 0)
 
     try {
       // Try to highlight with Prism
@@ -66,8 +70,14 @@ export function TextPreview({ content, fileName }: TextPreviewProps) {
     }
   }, [content, fileName])
 
-  const handleCopyContent = () => {
-    navigator.clipboard.writeText(content)
+  const handleCopyContent = async () => {
+    try {
+      await navigator.clipboard.writeText(content)
+      setCopied(true)
+      setCopyError(false)
+    } catch {
+      setCopyError(true)
+    }
   }
 
   if (isBinary) {
@@ -83,10 +93,10 @@ export function TextPreview({ content, fileName }: TextPreviewProps) {
   }
 
   return (
-    <div className="relative h-full min-h-[400px] bg-muted/20 rounded-lg overflow-hidden">
+    <div className="text-preview h-full min-h-0 flex flex-col bg-muted/20 rounded-lg border overflow-hidden">
       {/* Toolbar */}
-      <div className="absolute top-4 right-4 z-10 flex gap-2">
-        <div className="bg-background/90 px-3 py-1 rounded-md text-xs">
+      <div className="flex items-center justify-between border-b px-3 py-2 shrink-0">
+        <div className="text-xs text-muted-foreground">
           {lineCount} lines
         </div>
         <Button
@@ -94,14 +104,18 @@ export function TextPreview({ content, fileName }: TextPreviewProps) {
           variant="secondary"
           onClick={handleCopyContent}
           title="Copy to clipboard"
+          aria-label="Copy to clipboard"
+          className="h-7 px-2"
         >
-          <Icons.copy className="h-4 w-4" />
+          {copied ? <Icons.check className="h-3.5 w-3.5" /> : <Icons.copy className="h-3.5 w-3.5" />}
         </Button>
       </div>
 
+      {copyError && <p role="alert" className="px-3 py-2 text-xs text-destructive">Could not copy. Select the text and copy it manually.</p>}
       {/* Code Container */}
-      <div className="h-full overflow-auto p-6">
-        <pre className="text-sm">
+      <div className="flex-1 min-h-0 overflow-auto p-4 select-text">
+        {!content && <p className="text-sm text-muted-foreground">{t('files.emptyFile')}</p>}
+        <pre className="text-xs leading-relaxed">
           <code
             className={`language-${getLanguageFromExtension(fileName)}`}
             dangerouslySetInnerHTML={{ __html: highlightedCode }}

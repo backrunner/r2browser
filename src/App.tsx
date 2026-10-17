@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react'
 import { WelcomePage } from './pages/WelcomePage'
@@ -22,7 +23,13 @@ function AppContent() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const { status, checkForUpdates, installAndRestart, updateAndRestart } = useUpdater()
   useAppSync()
-  const { initializeApp, isInitialized, sessionRevision, setCurrentSession, navigateToPath } = useAppStore()
+  const { initializeApp, isInitialized, sessionRevision, setCurrentSession, navigateToPath } = useAppStore(useShallow(state => ({
+    initializeApp: state.initializeApp,
+    isInitialized: state.isInitialized,
+    sessionRevision: state.sessionRevision,
+    setCurrentSession: state.setCurrentSession,
+    navigateToPath: state.navigateToPath,
+  })))
   const {
     windowTabs,
     activeTabId,
@@ -134,7 +141,7 @@ function AppContent() {
             <div className="flex-1 min-h-0">
               <Routes>
                 <Route path="/" element={<WelcomePage />} />
-                <Route path="/manager/:sessionId" element={<FileManagerPage onCheckForUpdates={handleCheckForUpdates} key={`${location.pathname}:${sessionRevision}`} />} />
+                <Route path="/manager/:sessionId" element={<FileManagerPage key={`${location.pathname}:${sessionRevision}`} />} />
               </Routes>
             </div>
           </div>

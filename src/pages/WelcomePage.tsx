@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -35,7 +36,19 @@ export function WelcomePage() {
     createSession,
     deleteBucket,
     checkBucketEmpty,
-  } = useAppStore()
+  } = useAppStore(useShallow(state => ({
+    sessions: state.sessions,
+    setCurrentSession: state.setCurrentSession,
+    removeSession: state.removeSession,
+    profiles: state.profiles,
+    currentProfile: state.currentProfile,
+    profileBuckets: state.profileBuckets,
+    loadProfiles: state.loadProfiles,
+    setCurrentProfile: state.setCurrentProfile,
+    createSession: state.createSession,
+    deleteBucket: state.deleteBucket,
+    checkBucketEmpty: state.checkBucketEmpty,
+  })))
 
   const [viewMode, setViewMode] = useState<ViewMode>('main')
   const [selectedProvider, setSelectedProvider] = useState<'r2' | 's3'>('r2')
@@ -193,9 +206,9 @@ export function WelcomePage() {
 
   const renderMainView = () => (
     <>
-      <header className="flex flex-wrap items-center justify-between gap-4 pb-6">
+      <header className="flex flex-wrap items-center justify-between gap-4 pb-8">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight">{t('welcome.title')}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{t('welcome.title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('welcome.subtitle')}</p>
         </div>
         <Button size="sm" onClick={startConnection}>
@@ -204,7 +217,7 @@ export function WelcomePage() {
         </Button>
       </header>
 
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-10">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-12">
         <section className="min-w-0" aria-labelledby="recent-sessions-heading">
           <div className="flex h-12 items-center gap-2 border-b border-border mb-2">
             <h2 id="recent-sessions-heading" className="text-sm font-medium">{t('welcome.recentSessions')}</h2>
@@ -280,7 +293,7 @@ export function WelcomePage() {
         {t('welcome.backToMain')}
       </Button>
       <header className="mb-6">
-        <h1 className="text-xl font-semibold tracking-tight">
+        <h1 className="text-2xl font-semibold tracking-tight">
           {viewMode === 'edit-session' ? t('welcome.editConnection') : t('welcome.addConnection')}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">{t('welcome.configureStorageCredentials')}</p>
@@ -294,8 +307,8 @@ export function WelcomePage() {
   )
 
   return (
-    <div className="h-full w-full overflow-auto bg-background px-5 py-8 sm:px-8">
-      <div key={viewMode} className={`welcome-content mx-auto flex w-full flex-col ${viewMode === 'main' ? 'max-w-5xl' : 'max-w-lg'}`}>
+    <div className="h-full w-full overflow-auto bg-background px-5 py-10 sm:px-10">
+      <div key={viewMode} className={`welcome-content mx-auto flex w-full flex-col ${viewMode === 'main' ? 'max-w-6xl' : 'max-w-lg'}`}>
         {viewMode === 'main' ? renderMainView() : renderFormView()}
       </div>
 

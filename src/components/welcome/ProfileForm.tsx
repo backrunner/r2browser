@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -14,7 +15,11 @@ interface ProfileFormProps {
 
 export function ProfileForm({ onProfileSaved, editingProfile }: ProfileFormProps) {
   const { t } = useTranslation()
-  const { createProfile, updateProfile, testProfileAndListBuckets } = useAppStore()
+  const { createProfile, updateProfile, testProfileAndListBuckets } = useAppStore(useShallow(state => ({
+    createProfile: state.createProfile,
+    updateProfile: state.updateProfile,
+    testProfileAndListBuckets: state.testProfileAndListBuckets,
+  })))
   const [isLoading, setIsLoading] = useState(false)
   const [isTesting, setIsTesting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -61,19 +66,14 @@ export function ProfileForm({ onProfileSaved, editingProfile }: ProfileFormProps
     setTestSuccess(false)
 
     try {
-      const buckets = await testProfileAndListBuckets(
+      await testProfileAndListBuckets(
         formData.account_id,
         formData.access_key_id,
         formData.secret_access_key
       )
 
-      if (buckets.length === 0) {
-        setError(t('profile.noBucketsOrNoPermission'))
-        setTestSuccess(false)
-      } else {
-        setTestSuccess(true)
-        setError(null)
-      }
+      setTestSuccess(true)
+      setError(null)
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err)
       if (errorMessage.toLowerCase().includes('listbuckets') ||
@@ -175,16 +175,16 @@ export function ProfileForm({ onProfileSaved, editingProfile }: ProfileFormProps
       </div>
 
       {error && (
-        <div className="p-3 rounded-md bg-destructive/10 border border-destructive/20 flex items-start gap-2">
+        <div role="alert" className="p-3 rounded-md bg-destructive/10 border border-destructive/20 flex items-start gap-2">
           <Icons.error className="h-5 w-5 text-destructive flex-shrink-0 mt-0.5" />
           <p className="text-sm text-destructive">{error}</p>
         </div>
       )}
 
       {testSuccess && (
-        <div className="p-3 rounded-md bg-green-500/10 border border-green-500/20 flex items-start gap-2">
-          <Icons.check className="h-5 w-5 text-green-600 flex-shrink-0 mt-0.5" />
-          <p className="text-sm text-green-600">{t('profile.credentialsValid')}</p>
+        <div className="p-3 rounded-md bg-muted/50 flex items-start gap-2">
+          <Icons.check className="h-5 w-5 text-foreground flex-shrink-0 mt-0.5" />
+          <p className="text-sm text-foreground">{t('profile.credentialsValid')}</p>
         </div>
       )}
 

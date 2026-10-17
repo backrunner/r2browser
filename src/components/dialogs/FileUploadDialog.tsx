@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useDropzone } from 'react-dropzone'
 import {
   Dialog,
@@ -11,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
 import { logError } from '../../lib/logger'
+import { formatFileSize } from '@/lib/file'
 
 interface FileUploadDialogProps {
   open: boolean
@@ -25,6 +27,8 @@ export function FileUploadDialog({
   currentPath,
   onUpload,
 }: FileUploadDialogProps) {
+  const { t } = useTranslation()
+  const [error, setError] = useState<string | null>(null)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [isUploading, setIsUploading] = useState(false)
 
@@ -41,15 +45,10 @@ export function FileUploadDialog({
     setSelectedFiles(prev => prev.filter((_, i) => i !== index))
   }
 
-  const formatFileSize = (bytes: number) => {
-    const sizes = ['B', 'KB', 'MB', 'GB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
-    return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${sizes[i]}`
-  }
-
   const handleUpload = async () => {
     if (selectedFiles.length === 0) return
 
+    setError(null)
     setIsUploading(true)
 
     try {
@@ -61,6 +60,7 @@ export function FileUploadDialog({
       onOpenChange(false)
     } catch (error) {
       await logError(error, 'Upload failed', 'file-upload-dialog')
+      setError(error instanceof Error ? error.message : String(error))
       // Keep dialog open on error so user can retry
     } finally {
       setIsUploading(false)
@@ -76,12 +76,12 @@ export function FileUploadDialog({
   const totalFiles = selectedFiles.length
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={value => { if (!isUploading) onOpenChange(value) }}>
       <DialogContent className="sm:max-w-[600px]">
         <DialogHeader>
-          <DialogTitle>Upload Files</DialogTitle>
+          <DialogTitle>{t('upload.title')}</DialogTitle>
           <DialogDescription>
-            Upload files to: /{currentPath || 'root'}
+            {t('upload.uploadTo', { path: currentPath || 'root' })}
           </DialogDescription>
         </DialogHeader>
 
@@ -89,21 +89,21 @@ export function FileUploadDialog({
           {!isUploading && (
             <div
               {...getRootProps()}
-              className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors ${
+              className={`border border-dashed rounded-lg px-6 py-10 text-center cursor-pointer transition-colors ${
                 isDragActive
                   ? 'border-primary bg-primary/10'
                   : 'border-muted-foreground/25 hover:border-muted-foreground/50'
               }`}
             >
               <input {...getInputProps()} />
-              <Icons.upload className="h-10 w-10 mx-auto mb-4 text-muted-foreground" />
+              <Icons.upload className="h-7 w-7 mx-auto mb-3 text-muted-foreground" />
               {isDragActive ? (
-                <p>Drop the files here...</p>
+                <p>{t('upload.dropHere')}</p>
               ) : (
                 <div>
-                  <p className="text-lg font-medium">Drag & drop files here</p>
+                  <p className="text-sm font-medium">{t('upload.dragAndDrop')}</p>
                   <p className="text-sm text-muted-foreground mt-1">
-                    or click to select files
+                    {t('upload.orClick')}
                   </p>
                 </div>
               )}
@@ -112,11 +112,11 @@ export function FileUploadDialog({
 
           {selectedFiles.length > 0 && (
             <div className="max-h-60 overflow-y-auto space-y-2">
-              <h4 className="font-medium">Selected Files ({selectedFiles.length})</h4>
+              <h4 className="font-medium">{t('upload.selectedFiles', { count: selectedFiles.length })}</h4>
               {selectedFiles.map((file, index) => (
                 <div
                   key={`${file.name}-${index}`}
-                  className="flex items-center space-x-3 p-2 border rounded"
+                  className="flex items-center space-x-3 py-2 border-b border-border/60"
                 >
                   <Icons.file className="h-4 w-4 flex-shrink-0" />
                   <div className="flex-1 min-w-0">
@@ -131,6 +131,7 @@ export function FileUploadDialog({
                       size="sm"
                       onClick={() => removeFile(index)}
                       className="h-8 w-8 p-0"
+                      aria-label={`${t('common.delete')} ${file.name}`}
                     >
                       <Icons.x className="h-4 w-4" />
                     </Button>
@@ -150,9 +151,10 @@ export function FileUploadDialog({
           )}
         </div>
 
+        {error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={handleCancel} disabled={isUploading}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button
             onClick={handleUpload}

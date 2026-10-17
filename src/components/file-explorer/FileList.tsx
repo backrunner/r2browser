@@ -1,11 +1,14 @@
-import React from 'react'
+import React, { useEffect, useMemo } from 'react'
+import { List, useListCallbackRef, type RowComponentProps } from 'react-window'
+import { AutoSizer } from 'react-virtualized-auto-sizer'
+import { useTranslation } from 'react-i18next'
 import { Icons } from '@/components/ui/icons'
 import { FileItem } from '@/types'
 import { VirtualFileList } from './VirtualFileList'
 import { FileContextMenu } from './FileContextMenu'
 import { useDragAndDrop } from '@/hooks/use-drag-and-drop'
 import { format } from 'date-fns'
-import { getFileTypeLabel } from '@/lib/file'
+import { getFileTypeLabel, formatFileSize } from '@/lib/file'
 
 interface FileListProps {
   files: FileItem[]
@@ -29,7 +32,35 @@ interface FileListProps {
   onRefresh?: () => void
   isLoading?: boolean
   suppressDrop?: boolean
+  isFiltering?: boolean
   searchQuery?: string
+}
+
+interface GridRowData {
+  files: FileItem[]
+  columns: number
+  renderFile: (file: FileItem) => React.ReactNode
+}
+
+function GridRow({ index, style, ariaAttributes, files, columns, renderFile }: RowComponentProps<GridRowData>) {
+  return <div {...ariaAttributes} data-grid-columns={columns} style={{ ...style, display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: 8, paddingBottom: 8 }}>
+    {files.slice(index * columns, (index + 1) * columns).map(renderFile)}
+  </div>
+}
+
+function FileGrid({ files, renderFile, selectedKey }: Omit<GridRowData, 'columns'> & { selectedKey?: string }) {
+  const [list, setList] = useListCallbackRef(null)
+  useEffect(() => {
+    const index = files.findIndex(file => file.key === selectedKey)
+    if (index < 0 || !list?.element) return
+    const columns = Math.max(1, Math.floor((list.element.clientWidth + 8) / 144))
+    list.scrollToRow({ index: Math.floor(index / columns), align: 'auto' })
+  }, [files, selectedKey, list])
+  return <div className="h-full min-h-0 p-5"><AutoSizer renderProp={({ height = 0, width = 0 }) => {
+    const columns = Math.max(1, Math.floor((width + 8) / 144))
+    return <List listRef={setList} style={{ height, width }} rowCount={Math.ceil(files.length / columns)} rowHeight={140}
+      rowComponent={GridRow} rowProps={{ files, columns, renderFile }} />
+  }} /></div>
 }
 
 export function FileList({
@@ -55,7 +86,11 @@ export function FileList({
   isLoading = false,
   suppressDrop = false,
   searchQuery = '',
+  isFiltering = false,
 }: FileListProps) {
+  const { t } = useTranslation()
+  const selectedKeys = useMemo(() => new Set(selectedFiles), [selectedFiles])
+  const selectedFileObjects = useMemo(() => files.filter(file => selectedKeys.has(file.key)), [files, selectedKeys])
   const { getDragProps, getDraggableProps, isDropTarget, isDraggedFile } = useDragAndDrop({
     onFilesMove,
     onFilesDrop: suppressDrop ? undefined : onFilesDrop,
@@ -63,7 +98,7 @@ export function FileList({
 
   const getFileIcon = (file: FileItem) => {
     if (file.type === 'folder') {
-      return <Icons.folder className="h-5 w-5 text-muted-foreground" />
+      return <Icons.folder className="h-4 w-4 text-muted-foreground" />
     }
 
     const extension = file.name.split('.').pop()?.toLowerCase()
@@ -74,45 +109,37 @@ export function FileList({
       case 'gif':
       case 'webp':
       case 'svg':
-        return <Icons.image className="h-5 w-5 text-green-600" />
+        return <Icons.image className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
       case 'mp4':
       case 'avi':
       case 'mov':
       case 'wmv':
       case 'flv':
-        return <Icons.video className="h-5 w-5 text-purple-600" />
+        return <Icons.video className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
       case 'mp3':
       case 'wav':
       case 'flac':
       case 'aac':
-        return <Icons.music className="h-5 w-5 text-orange-600" />
+        return <Icons.music className="h-4 w-4 text-amber-600 dark:text-amber-400" />
       case 'txt':
       case 'md':
       case 'json':
       case 'xml':
       case 'csv':
-        return <Icons.fileText className="h-5 w-5 text-zinc-600" />
+        return <Icons.fileText className="h-4 w-4 text-muted-foreground" />
       default:
-        return <Icons.file className="h-5 w-5 text-zinc-600" />
+        return <Icons.file className="h-4 w-4 text-muted-foreground" />
     }
   }
 
-  const formatFileSize = (bytes?: number) => {
-    if (!bytes) return '-'
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-    const i = Math.floor(Math.log(bytes) / Math.log(1024))
-    return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${sizes[i]}`
-  }
 
-  const getSelectedFiles = (): FileItem[] => {
-    return files.filter(file => selectedFiles.includes(file.key))
-  }
+
 
   // Handle right-click to select file (Windows Explorer behavior)
   const handleContextMenu = (file: FileItem, e: React.MouseEvent) => {
     // Don't prevent default - let the ContextMenu component handle it
     // If right-clicked file is not in current selection, select only it
-    if (!selectedFiles.includes(file.key)) {
+    if (!selectedKeys.has(file.key)) {
       onFileClick(file, e)
     }
     // If it's already selected (including multi-selection), keep the selection
@@ -123,14 +150,14 @@ export function FileList({
       <div className="h-full grid place-items-center select-none">
         <div className="text-center">
           <Icons.loading className="h-6 w-6 animate-spin mx-auto mb-2 opacity-70" />
-          <p className="text-sm text-muted-foreground">Loading files...</p>
+          <p className="text-sm text-muted-foreground">{t('files.loading')}</p>
         </div>
       </div>
     )
   }
 
   if (files.length === 0) {
-    const isSearching = searchQuery.trim().length > 0
+    const isSearching = searchQuery.trim().length > 0 || isFiltering
 
     return (
       <FileContextMenu
@@ -150,21 +177,21 @@ export function FileList({
           <div className="text-center">
             {isSearching ? (
               <>
-                <Icons.search className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-                <p className="text-muted-foreground font-medium">No results found</p>
+                <Icons.search className="h-8 w-8 mx-auto mb-4 text-muted-foreground" />
+                <p className="text-muted-foreground font-medium">{t('files.noResults')}</p>
                 <p className="text-sm text-muted-foreground mt-2">
-                  No files match "{searchQuery}"
+                  {searchQuery ? t('files.noMatch', { query: searchQuery }) : t('files.noFilterMatch')}
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Try adjusting your search query
+                  {t('files.adjustSearch')}
                 </p>
               </>
             ) : (
               <>
-                <Icons.folder className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-                <p className="text-muted-foreground font-medium">This folder is empty</p>
+                <Icons.folder className="h-8 w-8 mx-auto mb-4 text-muted-foreground" />
+                <p className="text-muted-foreground font-medium">{t('files.empty')}</p>
                 <p className="text-sm text-muted-foreground mt-2">
-                  Right-click to upload files or create folders
+                  {t('files.emptyHint')}
                 </p>
               </>
             )}
@@ -186,9 +213,9 @@ export function FileList({
         onUpload={onUpload}
         onRefresh={onRefresh}
       >
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4 p-4 overflow-auto h-full auto-rows-min" {...getDragProps('')}>
-          {files.map((file) => {
-            const isSelected = selectedFiles.includes(file.key)
+        <div className="h-full min-h-0" {...getDragProps('')}>
+          <FileGrid files={files} selectedKey={selectedFiles.length === 1 ? selectedFiles[0] : undefined} renderFile={(file) => {
+            const isSelected = selectedKeys.has(file.key)
             const isDragged = isDraggedFile(file)
             const isTarget = file.type === 'folder' && isDropTarget(file.key)
 
@@ -197,7 +224,7 @@ export function FileList({
                 key={file.key}
                 file={file}
                 selectedFiles={selectedFiles}
-                selectedFileObjects={getSelectedFiles()}
+                selectedFileObjects={selectedFileObjects}
                 onOpen={onFileDoubleClick}
                 onPreview={onPreview}
                 onDownload={onDownload}
@@ -213,15 +240,17 @@ export function FileList({
               >
                 <div
                   data-file-item
-                  className={`group relative p-3 rounded-lg border hover:bg-accent cursor-pointer transition-all duration-200 shadow-sm hover:shadow-md select-none ${
-                    isSelected ? 'bg-accent border-primary shadow-md' : 'border-border'
+                  aria-selected={isSelected}
+                  title={file.name}
+                  className={`explorer-tile group relative hover:bg-accent cursor-default transition-colors select-none ${
+                    isSelected ? 'bg-accent' : ''
                   } ${isDragged ? 'opacity-50' : ''} ${
-                    isTarget ? 'border-primary bg-primary/10 shadow-md' : ''
+                    isTarget ? 'border-primary bg-primary/10' : ''
                   }`}
                   onClick={(e) => onFileClick(file, e)}
                   onDoubleClick={() => onFileDoubleClick(file)}
                   onContextMenu={(e) => handleContextMenu(file, e)}
-                  {...getDraggableProps(isSelected ? getSelectedFiles() : [file])}
+                  {...getDraggableProps(isSelected ? selectedFileObjects : [file])}
                   {...(file.type === 'folder' ? getDragProps(file.key) : {})}
                 >
                   <div className="flex flex-col items-center text-center space-y-2">
@@ -238,7 +267,7 @@ export function FileList({
                 </div>
               </FileContextMenu>
             )
-          })}
+          }} />
         </div>
       </FileContextMenu>
     )
@@ -269,6 +298,7 @@ export function FileList({
         onRefresh={onRefresh}
         suppressDrop={suppressDrop}
         searchQuery={searchQuery}
+        isFiltering={isFiltering}
       />
     )
   }
@@ -284,19 +314,19 @@ export function FileList({
       onUpload={onUpload}
       onRefresh={onRefresh}
     >
-      <div className="divide-y divide-border h-full flex flex-col overflow-hidden" {...getDragProps('')}>
+      <div className="h-full flex flex-col overflow-hidden" {...getDragProps('')}>
         {/* Header */}
-        <div className="grid grid-cols-12 gap-4 pl-6 pr-3 py-3 text-sm font-medium text-muted-foreground bg-muted/30 select-none flex-shrink-0">
-          <div className="col-span-6">Name</div>
-          <div className="col-span-2">Size</div>
-          <div className="col-span-2">Type</div>
-          <div className="col-span-2">Modified</div>
+        <div className="explorer-columns explorer-heading select-none">
+          <div className="col-span-6">{t('files.name')}</div>
+          <div className="col-span-2">{t('files.size')}</div>
+          <div className="col-span-2">{t('files.type')}</div>
+          <div className="col-span-2">{t('files.modified')}</div>
         </div>
 
         {/* File rows - scrollable */}
-        <div className="flex-1 overflow-auto divide-y divide-border">
+        <div className="flex-1 overflow-auto">
           {files.map((file) => {
-            const isSelected = selectedFiles.includes(file.key)
+            const isSelected = selectedKeys.has(file.key)
             const isDragged = isDraggedFile(file)
             const isTarget = file.type === 'folder' && isDropTarget(file.key)
 
@@ -305,7 +335,7 @@ export function FileList({
                 key={file.key}
                 file={file}
                 selectedFiles={selectedFiles}
-                selectedFileObjects={getSelectedFiles()}
+                selectedFileObjects={selectedFileObjects}
                 onOpen={onFileDoubleClick}
                 onPreview={onPreview}
                 onDownload={onDownload}
@@ -321,7 +351,9 @@ export function FileList({
               >
                 <div
                   data-file-item
-                  className={`grid grid-cols-12 gap-4 pl-6 pr-3 py-3 hover:bg-accent cursor-pointer transition-colors group select-none ${
+                  aria-selected={isSelected}
+                  title={file.name}
+                  className={`explorer-columns explorer-row hover:bg-accent cursor-default transition-colors group select-none ${
                     isSelected ? 'bg-accent' : ''
                   } ${isDragged ? 'opacity-50' : ''} ${
                     isTarget ? 'bg-primary/10 border-l-2 border-primary' : ''
@@ -329,12 +361,12 @@ export function FileList({
                   onClick={(e) => onFileClick(file, e)}
                   onDoubleClick={() => onFileDoubleClick(file)}
                   onContextMenu={(e) => handleContextMenu(file, e)}
-                  {...getDraggableProps(isSelected ? getSelectedFiles() : [file])}
+                  {...getDraggableProps(isSelected ? selectedFileObjects : [file])}
                   {...(file.type === 'folder' ? getDragProps(file.key) : {})}
                 >
                   <div className="col-span-6 flex items-center space-x-3 min-w-0">
                     {getFileIcon(file)}
-                    <span className="font-medium truncate">{file.name}</span>
+                    <span className="truncate">{file.name}</span>
                   </div>
 
                   <div className="col-span-2 flex items-center text-sm text-muted-foreground">
@@ -342,7 +374,7 @@ export function FileList({
                   </div>
 
                   <div className="col-span-2 flex items-center text-sm text-muted-foreground">
-                    {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType) : 'Folder'}
+                    {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType) : t('files.folder')}
                   </div>
 
                   <div className="col-span-2 flex items-center text-sm text-muted-foreground">

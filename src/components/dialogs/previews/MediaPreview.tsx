@@ -22,16 +22,25 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
     if (!media) return
 
     const handleTimeUpdate = () => setCurrentTime(media.currentTime)
-    const handleDurationChange = () => setDuration(media.duration)
+    const handleDurationChange = () => setDuration(Number.isFinite(media.duration) ? media.duration : 0)
     const handleEnded = () => setIsPlaying(false)
     const handleError = () => setError('Failed to load media file')
 
+    const handlePlay = () => setIsPlaying(true)
+    const handlePause = () => setIsPlaying(false)
+    const handleVolume = () => { setVolume(media.volume); setIsMuted(media.muted) }
+    media.addEventListener('play', handlePlay)
+    media.addEventListener('pause', handlePause)
+    media.addEventListener('volumechange', handleVolume)
     media.addEventListener('timeupdate', handleTimeUpdate)
     media.addEventListener('durationchange', handleDurationChange)
     media.addEventListener('ended', handleEnded)
     media.addEventListener('error', handleError)
 
     return () => {
+      media.removeEventListener('play', handlePlay)
+      media.removeEventListener('pause', handlePause)
+      media.removeEventListener('volumechange', handleVolume)
       media.removeEventListener('timeupdate', handleTimeUpdate)
       media.removeEventListener('durationchange', handleDurationChange)
       media.removeEventListener('ended', handleEnded)
@@ -46,9 +55,8 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
     if (isPlaying) {
       media.pause()
     } else {
-      media.play()
+      void media.play().catch(() => setError('Playback could not start'))
     }
-    setIsPlaying(!isPlaying)
   }
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -66,6 +74,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
 
     const newVolume = parseFloat(e.target.value)
     media.volume = newVolume
+    media.muted = newVolume === 0
     setVolume(newVolume)
     setIsMuted(newVolume === 0)
   }
@@ -79,7 +88,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
   }
 
   const formatTime = (seconds: number): string => {
-    if (isNaN(seconds)) return '0:00'
+    if (!Number.isFinite(seconds)) return '0:00'
     const mins = Math.floor(seconds / 60)
     const secs = Math.floor(seconds % 60)
     return `${mins}:${secs.toString().padStart(2, '0')}`
@@ -87,7 +96,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
 
   if (error) {
     return (
-      <div className="flex items-center justify-center h-full min-h-[400px]">
+      <div className="flex items-center justify-center h-full min-h-0">
         <div className="text-center">
           <Icons.error className="h-12 w-12 mx-auto mb-2 text-destructive" />
           <p className="text-sm text-muted-foreground">{error}</p>
@@ -97,27 +106,27 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
   }
 
   return (
-    <div className="relative h-full min-h-[400px] bg-muted/20 rounded-lg overflow-hidden flex flex-col">
+    <div className="relative h-full min-h-0 bg-muted/20 rounded-lg overflow-hidden flex flex-col">
       {/* Media Element */}
-      <div className="flex-1 flex items-center justify-center p-6">
+      <div className="flex-1 min-h-0 flex items-center justify-center p-4">
         {type === 'video' ? (
           <video
             ref={mediaRef as React.RefObject<HTMLVideoElement>}
             src={url}
-            className="max-w-full max-h-full rounded-lg shadow-lg"
+            className="h-full w-full object-contain"
             controls={false}
           />
         ) : (
           <div className="flex flex-col items-center justify-center gap-4">
-            <Icons.music className="h-32 w-32 text-muted-foreground" />
+            <Icons.music className="h-16 w-16 text-muted-foreground" />
             <audio ref={mediaRef as React.RefObject<HTMLAudioElement>} src={url} />
-            <p className="text-sm font-medium">{fileName}</p>
+            <p className="text-sm font-medium max-w-full truncate">{fileName}</p>
           </div>
         )}
       </div>
 
       {/* Custom Controls */}
-      <div className="bg-background/95 border-t border-border px-6 py-4">
+      <div className="bg-background border-t border-border px-4 py-3 shrink-0">
         {/* Timeline */}
         <div className="flex items-center gap-3 mb-3">
           <span className="text-xs text-muted-foreground min-w-[40px]">
@@ -126,6 +135,8 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
           <input
             type="range"
             min="0"
+            aria-label="Playback position"
+            step="0.1"
             max={duration || 0}
             value={currentTime}
             onChange={handleSeek}
@@ -173,6 +184,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
               type="range"
               min="0"
               max="1"
+              aria-label="Volume"
               step="0.01"
               value={isMuted ? 0 : volume}
               onChange={handleVolumeChange}

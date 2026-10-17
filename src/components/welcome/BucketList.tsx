@@ -38,20 +38,20 @@ export function BucketList({
   }
 
   return (
-    <div className="divide-y divide-border/60">
+    <div className="space-y-1">
       {buckets.map((bucket) => (
         <ContextMenu key={bucket.name}>
           <ContextMenuTrigger asChild>
             <button
               type="button"
-              className="w-full rounded-md px-2 py-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors select-none"
+              className="w-full rounded-md px-3 py-4 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors select-none"
               onClick={() => onBucketSelect(bucket.name)}
             >
               <div>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-3 flex-1 min-w-0">
-                    <div className="flex-shrink-0">
-                      <Icons.database className="h-4 w-4 text-primary" />
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted/70">
+                      <Icons.database className="h-4 w-4 text-muted-foreground" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <span className="block font-medium text-sm truncate">
@@ -59,12 +59,12 @@ export function BucketList({
                       </span>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                         <span className="flex items-center">
-                          <Icons.clock className="h-3 w-3 mr-1" />
+
                           {format(new Date(bucket.creation_date), 'MMM d, yyyy')}
                         </span>
                         {bucket.location && (
                           <span className="flex items-center">
-                            <Icons.server className="h-3 w-3 mr-1" />
+
                             {bucket.location}
                           </span>
                         )}

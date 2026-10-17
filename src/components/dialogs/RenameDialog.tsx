@@ -15,12 +15,13 @@ interface RenameDialogProps {
   file: { name: string; key: string } | null
   open: boolean
   onOpenChange: (open: boolean) => void
-  onRename: (newName: string) => void
+  onRename: (newName: string) => Promise<void>
 }
 
 export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialogProps) {
   const { t } = useTranslation()
   const [newName, setNewName] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -30,13 +31,14 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
     }
   }, [file, open])
 
-  const handleRename = () => {
+  const handleRename = async () => {
+    if (isSubmitting) return
     if (!newName.trim()) {
       setError(t('renameDialog.emptyName'))
       return
     }
 
-    if (newName === file?.name) {
+    if (newName.trim() === file?.name) {
       setError(t('renameDialog.sameName'))
       return
     }
@@ -46,8 +48,13 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
       return
     }
 
-    onRename(newName.trim())
-    onOpenChange(false)
+    setIsSubmitting(true)
+    try {
+      await onRename(newName.trim())
+      onOpenChange(false)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+    } finally { setIsSubmitting(false) }
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -59,7 +66,7 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
   if (!file) return null
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next => { if (!isSubmitting) onOpenChange(next) }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -68,14 +75,15 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
+        <div className="space-y-4 py-1">
           <div className="space-y-2">
-            <label htmlFor="name" className="text-sm font-medium select-none">
+            <label htmlFor="name" className="block text-sm font-medium break-all select-none">
               {t('renameDialog.currentName', { name: file.name })}
             </label>
             <Input
               id="name"
               value={newName}
+              disabled={isSubmitting}
               onChange={(e) => {
                 setNewName(e.target.value)
                 setError(null)
@@ -94,10 +102,10 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={handleRename} disabled={!newName.trim() || newName === file.name}>
+          <Button onClick={handleRename} disabled={!newName.trim() || newName.trim() === file.name}>
             {t('common.rename')}
           </Button>
         </DialogFooter>

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -14,7 +15,7 @@ interface DeleteConfirmDialogProps {
   files: { name: string; type: 'file' | 'folder' }[]
   open: boolean
   onOpenChange: (open: boolean) => void
-  onConfirm: () => void
+  onConfirm: () => Promise<void>
 }
 
 export function DeleteConfirmDialog({ files, open, onOpenChange, onConfirm }: DeleteConfirmDialogProps) {
@@ -22,9 +23,19 @@ export function DeleteConfirmDialog({ files, open, onOpenChange, onConfirm }: De
   const fileCount = files.filter(f => f.type === 'file').length
   const folderCount = files.filter(f => f.type === 'folder').length
 
-  const handleConfirm = () => {
-    onConfirm()
-    onOpenChange(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { if (open) setError(null) }, [open])
+  const handleConfirm = async () => {
+    if (isSubmitting || !files.length) return
+    setIsSubmitting(true)
+    setError(null)
+    try {
+      await onConfirm()
+      onOpenChange(false)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+    } finally { setIsSubmitting(false) }
   }
 
   const getTitle = () => {
@@ -72,7 +83,7 @@ export function DeleteConfirmDialog({ files, open, onOpenChange, onConfirm }: De
 
   // Don't prevent rendering even if files is empty - let the Dialog handle the open state
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next => { if (!isSubmitting) onOpenChange(next) }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 select-none">
@@ -84,11 +95,12 @@ export function DeleteConfirmDialog({ files, open, onOpenChange, onConfirm }: De
           </DialogDescription>
         </DialogHeader>
 
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter className="mt-4">
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
-          <Button variant="destructive" onClick={handleConfirm}>
+          <Button variant="destructive" disabled={isSubmitting || !files.length} onClick={handleConfirm}>
             <Icons.delete className="h-4 w-4 mr-2" />
             {t('common.delete')}
           </Button>

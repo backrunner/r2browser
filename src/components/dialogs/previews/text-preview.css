@@ -1,0 +1,15 @@
+.text-preview { --syntax-keyword: 266 45% 53%; --syntax-string: 146 54% 30%; --syntax-number: 21 62% 39%; --syntax-property: 207 61% 40%; }
+.dark .text-preview { --syntax-keyword: 268 73% 79%; --syntax-string: 137 35% 69%; --syntax-number: 26 66% 72%; --syntax-property: 206 59% 73%; }
+.text-preview pre, .text-preview code {
+  color: hsl(var(--foreground));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-shadow: none;
+  white-space: pre;
+  user-select: text;
+  tab-size: 2;
+}
+.text-preview .token.comment, .text-preview .token.prolog { color: hsl(var(--muted-foreground)); }
+.text-preview .token.keyword, .text-preview .token.atrule { color: hsl(var(--syntax-keyword)); }
+.text-preview .token.string, .text-preview .token.attr-value { color: hsl(var(--syntax-string)); }
+.text-preview .token.function, .text-preview .token.number, .text-preview .token.boolean { color: hsl(var(--syntax-number)); }
+.text-preview .token.property, .text-preview .token.tag { color: hsl(var(--syntax-property)); }

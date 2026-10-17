@@ -3,6 +3,7 @@ import { CloudflareProfile } from '@/types'
 import { Icons } from '@/components/ui/icons'
 import * as Select from '@radix-ui/react-select'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 
 interface ProfileSelectorProps {
   profiles: CloudflareProfile[]
@@ -38,10 +39,11 @@ export function ProfileSelector({
         }}
       >
         <Select.Trigger
+          aria-label={t('profile.selectProfile')}
           className={cn(
-            'flex items-center justify-between gap-2 px-3 py-2 rounded-md border border-border bg-background hover:bg-accent transition-colors',
+            'flex items-center justify-between gap-2 px-2 py-1 rounded-md border border-border bg-background hover:bg-accent transition-colors',
             'text-sm font-medium select-none outline-none focus:ring-2 focus:ring-ring',
-            'min-w-[200px]'
+            'h-8 w-40 min-w-0'
           )}
         >
           <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -91,22 +93,13 @@ export function ProfileSelector({
                 </Select.Item>
               ))}
 
-              <Select.Separator className="h-px bg-border my-1" />
-
-              <div
-                className="flex items-center gap-2 px-3 py-2 rounded-sm text-sm cursor-pointer hover:bg-accent transition-colors text-primary"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onManageProfiles()
-                }}
-              >
-                <Icons.settings className="h-4 w-4" />
-                <span>{t('profile.manageProfiles')}</span>
-              </div>
             </Select.Viewport>
           </Select.Content>
         </Select.Portal>
       </Select.Root>
+      <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={onManageProfiles} title={t('profile.manageProfiles')} aria-label={t('profile.manageProfiles')}>
+        <Icons.settings className="h-4 w-4" />
+      </Button>
     </div>
   )
 }

@@ -51,7 +51,7 @@ export function FileContextMenu({
   onUpload,
   onRefresh,
 }: FileContextMenuProps) {
-  const isMultipleSelected = selectedFiles.length > 1
+  const isMultipleSelected = !!file && selectedFiles.includes(file.key) && selectedFiles.length > 1
   const isFileSelected = file && selectedFiles.includes(file.key)
 
   // Get files to operate on (either selected files or the right-clicked file)

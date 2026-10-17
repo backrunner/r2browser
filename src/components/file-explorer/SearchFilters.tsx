@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
@@ -23,6 +24,7 @@ interface SearchFiltersProps {
 }
 
 export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: SearchFiltersProps) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const activeFilterCount = countActiveFilters(filters)
 
@@ -59,9 +61,9 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8 gap-1.5">
+        <Button variant="outline" size="sm" className="h-8 gap-1.5" aria-label={t('filters.title')}>
           <Icons.filter className="h-4 w-4" />
-          <span className="hidden sm:inline">Filters</span>
+          <span className="hidden sm:inline">{t('filters.title')}</span>
           {activeFilterCount > 0 && (
             <span className="ml-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary text-[10px] font-medium text-primary-foreground">
               {activeFilterCount}
@@ -72,14 +74,14 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <div className="flex items-center justify-between">
-            <DialogTitle>Search Filters</DialogTitle>
+            <DialogTitle>{t('filters.searchFilters')}</DialogTitle>
             <Button
               variant="ghost"
               size="sm"
               className="h-7 text-xs"
               onClick={onReset}
             >
-              Reset All
+              {t('filters.resetAll')}
             </Button>
           </div>
         </DialogHeader>
@@ -87,7 +89,7 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
         <div className="space-y-4 py-2">
           {/* File Type Filters */}
           <div className="space-y-3">
-            <Label className="text-sm font-medium">File Types</Label>
+            <Label className="text-sm font-medium">{t('filters.fileTypes')}</Label>
             <div className="grid grid-cols-2 gap-2">
               {(Object.keys(filters.fileTypes) as Array<keyof SearchFilters['fileTypes']>).map((type) => (
                 <div key={type} className="flex items-center space-x-2">
@@ -100,7 +102,7 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                     htmlFor={`type-${type}`}
                     className="text-sm capitalize cursor-pointer"
                   >
-                    {type}
+                    {t(`filters.${type}`)}
                   </label>
                 </div>
               ))}
@@ -118,7 +120,7 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                 onCheckedChange={(checked) => updateSizeFilter({ enabled: checked as boolean })}
               />
               <Label htmlFor="size-filter" className="text-sm font-medium cursor-pointer">
-                Filter by Size
+                {t('filters.filterBySize')}
               </Label>
             </div>
 
@@ -127,9 +129,9 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                 <DropdownMenu.Root>
                   <DropdownMenu.Trigger asChild>
                     <Button variant="outline" size="sm" className="h-8 w-full justify-between">
-                      {filters.sizeFilter.operator === 'lt' && 'Less than'}
-                      {filters.sizeFilter.operator === 'gt' && 'Greater than'}
-                      {filters.sizeFilter.operator === 'between' && 'Between'}
+                      {filters.sizeFilter.operator === 'lt' && t('filters.lessThan')}
+                      {filters.sizeFilter.operator === 'gt' && t('filters.greaterThan')}
+                      {filters.sizeFilter.operator === 'between' && t('filters.between')}
                       <Icons.chevronDown className="h-4 w-4 ml-2" />
                     </Button>
                   </DropdownMenu.Trigger>
@@ -139,19 +141,19 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateSizeFilter({ operator: 'lt' })}
                       >
-                        Less than
+                        {t('filters.lessThan')}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateSizeFilter({ operator: 'gt' })}
                       >
-                        Greater than
+                        {t('filters.greaterThan')}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateSizeFilter({ operator: 'between' })}
                       >
-                        Between
+                        {t('filters.between')}
                       </DropdownMenu.Item>
                     </DropdownMenu.Content>
                   </DropdownMenu.Portal>
@@ -162,6 +164,7 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                     <>
                       <Input
                         type="number"
+                        aria-label={t('filters.minSize')}
                         value={filters.sizeFilter.minSize}
                         onChange={(e) => updateSizeFilter({ minSize: Number(e.target.value) })}
                         className="h-8 w-20"
@@ -172,6 +175,7 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                   )}
                   <Input
                     type="number"
+                    aria-label={t('filters.maxSize')}
                     value={filters.sizeFilter.maxSize}
                     onChange={(e) => updateSizeFilter({ maxSize: Number(e.target.value) })}
                     className="h-8 w-20"
@@ -214,7 +218,7 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                 onCheckedChange={(checked) => updateDateFilter({ enabled: checked as boolean })}
               />
               <Label htmlFor="date-filter" className="text-sm font-medium cursor-pointer">
-                Filter by Date
+                {t('filters.filterByDate')}
               </Label>
             </div>
 
@@ -223,11 +227,11 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                 <DropdownMenu.Root>
                   <DropdownMenu.Trigger asChild>
                     <Button variant="outline" size="sm" className="h-8 w-full justify-between">
-                      {filters.dateFilter.period === 'today' && 'Today'}
-                      {filters.dateFilter.period === '7days' && 'Last 7 days'}
-                      {filters.dateFilter.period === '30days' && 'Last 30 days'}
-                      {filters.dateFilter.period === '90days' && 'Last 90 days'}
-                      {filters.dateFilter.period === 'year' && 'Last year'}
+                      {filters.dateFilter.period === 'today' && t('filters.today')}
+                      {filters.dateFilter.period === '7days' && t('filters.last7Days')}
+                      {filters.dateFilter.period === '30days' && t('filters.last30Days')}
+                      {filters.dateFilter.period === '90days' && t('filters.last90Days')}
+                      {filters.dateFilter.period === 'year' && t('filters.lastYear')}
                       <Icons.chevronDown className="h-4 w-4 ml-2" />
                     </Button>
                   </DropdownMenu.Trigger>
@@ -237,31 +241,31 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateDateFilter({ period: 'today' })}
                       >
-                        Today
+                        {t('filters.today')}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateDateFilter({ period: '7days' })}
                       >
-                        Last 7 days
+                        {t('filters.last7Days')}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateDateFilter({ period: '30days' })}
                       >
-                        Last 30 days
+                        {t('filters.last30Days')}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateDateFilter({ period: '90days' })}
                       >
-                        Last 90 days
+                        {t('filters.last90Days')}
                       </DropdownMenu.Item>
                       <DropdownMenu.Item
                         className="px-2 py-1.5 text-sm rounded cursor-pointer hover:bg-accent outline-none"
                         onSelect={() => updateDateFilter({ period: 'year' })}
                       >
-                        Last year
+                        {t('filters.lastYear')}
                       </DropdownMenu.Item>
                     </DropdownMenu.Content>
                   </DropdownMenu.Portal>

@@ -58,7 +58,7 @@
   },
   "welcome": {
     "title": "Connections",
-    "subtitle": "Open a saved connection or connect to a bucket.",
+    "subtitle": "Your connections and Cloudflare buckets, in one place",
     "setupProfile": "Add account",
     "newConnection": "New Connection",
     "addConnection": "Add New Connection",
@@ -115,7 +115,10 @@
     "usingAccount": "Using account: {{account}}",
     "noSessions": "No sessions available",
     "openInNewWindow": "Open in New Window",
-    "loadingSession": "Loading session..."
+    "loadingSession": "Loading session...",
+    "provider": "Storage provider",
+    "endpointLabel": "Endpoint",
+    "regionLabel": "Region"
   },
   "profile": {
     "profileName": "Profile Name",
@@ -170,7 +173,16 @@
     "renameFailed": "Rename failed",
     "createFolderFailed": "Failed to create folder",
     "deleteFailed": "Delete failed",
-    "pasteFailed": "Paste failed"
+    "pasteFailed": "Paste failed",
+    "status": {
+      "pending": "Waiting",
+      "uploading": "Uploading",
+      "downloading": "Downloading",
+      "paused": "Paused",
+      "completed": "Completed",
+      "error": "Failed"
+    },
+    "dismissFailed": "Could not dismiss task"
   },
   "upload": {
     "title": "Upload Files",
@@ -197,7 +209,7 @@
   },
   "folder": {
     "newFolderTitle": "New Folder",
-    "newFolderDescription": "Create a new folder at the current location. Folders are represented by a hidden placeholder object and will be preserved until the folder is deleted.",
+    "newFolderDescription": "Create a folder in the current location",
     "folderName": "Folder name",
     "pathDisplay": "Path: {{path}}",
     "nameRequired": "Folder name is required",
@@ -290,7 +302,12 @@
     "storageSyncEnabledMessage": "Encrypted configuration now prefers iCloud-backed storage.",
     "storageSyncDisabledMessage": "Encrypted configuration now stays in local storage.",
     "storageSyncWaitingForIcloud": "Preference saved. Configuration will stay local until iCloud Drive becomes available.",
-    "storageSyncLoadFailed": "Failed to load the current storage sync status."
+    "storageSyncLoadFailed": "Failed to load the current storage sync status.",
+    "updateChannel": "Update channel",
+    "stable": "Stable",
+    "beta": "Beta",
+    "stableDescription": "Official releases for everyday use",
+    "betaDescription": "Preview builds and newer stable releases. Switching channels never downgrades your installed version."
   },
   "sort": {
     "name": "Name",
@@ -321,7 +338,9 @@
     "last7Days": "Last 7 days",
     "last30Days": "Last 30 days",
     "last90Days": "Last 90 days",
-    "lastYear": "Last year"
+    "lastYear": "Last year",
+    "minSize": "Minimum size",
+    "maxSize": "Maximum size"
   },
   "cors": {
     "title": "Manage CORS - {{bucket}}",
@@ -335,7 +354,9 @@
     "headersPlaceholder": "Content-Type, Authorization, *",
     "maxAge": "Max Age (seconds)",
     "addRule": "Add Rule",
-    "saveChanges": "Save Changes"
+    "saveChanges": "Save Changes",
+    "heading": "Cross-origin access",
+    "invalidRule": "Each rule needs an origin and at least one method. Max age must be a non-negative whole number."
   },
   "deleteBucket": {
     "typeToConfirm": "Type \"{{name}}\" to confirm deletion"
@@ -376,5 +397,20 @@
     "gigabytes": "GB",
     "terabytes": "TB",
     "speed": "{{value}}/s"
+  },
+  "files": {
+    "name": "Name",
+    "size": "Size",
+    "type": "Type",
+    "modified": "Modified",
+    "folder": "Folder",
+    "loading": "Loading files…",
+    "noResults": "No results found",
+    "noMatch": "No files match “{{query}}”",
+    "noFilterMatch": "No files match the current filters",
+    "adjustSearch": "Try adjusting your search or filters",
+    "empty": "This folder is empty",
+    "emptyHint": "Upload files or create a folder to get started",
+    "emptyFile": "This file is empty"
   }
 }

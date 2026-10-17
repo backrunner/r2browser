@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import type { MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -33,7 +34,9 @@ export function SessionList({
   showAll = false
 }: SessionListProps) {
   const { t } = useTranslation()
-  const { removeSession } = useAppStore()
+  const { removeSession } = useAppStore(useShallow(state => ({
+    removeSession: state.removeSession,
+  })))
   const displaySessions = maxItems && !showAll ? sessions.slice(0, maxItems) : sessions
 
   const deleteSessionById = async (sessionId: string) => {
@@ -80,17 +83,17 @@ export function SessionList({
   }
 
   return (
-    <div className="divide-y divide-border/60">
+    <div className="space-y-1">
       {displaySessions.map((session) => (
         <ContextMenu key={session.id}>
           <ContextMenuTrigger asChild>
             <div className="group flex items-center gap-1 rounded-md hover:bg-accent transition-colors select-none">
               <button
                 type="button"
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-3 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => onSessionSelect(session.id)}
               >
-                <span className="shrink-0 text-muted-foreground">{getProviderIcon(session.config.type)}</span>
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-muted/70 text-muted-foreground">{getProviderIcon(session.config.type)}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{session.name}</span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">

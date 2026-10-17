@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import React, { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -15,13 +16,17 @@ interface SessionFormProps {
 
 export function SessionForm({ onSessionCreated, initialData, sessionId }: SessionFormProps) {
   const { t } = useTranslation()
-  const { createSession, testConnection } = useAppStore()
+  const { createSession, testConnection } = useAppStore(useShallow(state => ({
+    createSession: state.createSession,
+    testConnection: state.testConnection,
+  })))
   const [activeTab, setActiveTab] = useState<'r2' | 's3'>(
     (initialData?.type as 'r2' | 's3') || 'r2'
   )
   const [isLoading, setIsLoading] = useState(false)
   const [testingConnection, setTestingConnection] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [testSuccess, setTestSuccess] = useState(false)
   const isEditing = Boolean(sessionId)
 
   const [formData, setFormData] = useState<StorageConfig>({
@@ -73,10 +78,13 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
   const handleInputChange = (field: keyof StorageConfig, value: string | boolean) => {
     setFormData(prev => ({ ...prev, [field]: value }))
     setError(null)
+    setTestSuccess(false)
   }
 
   const handleProviderChange = (provider: 'r2' | 's3') => {
     setActiveTab(provider)
+    setError(null)
+    setTestSuccess(false)
     setFormData(prev => ({
       ...prev,
       type: provider,
@@ -110,6 +118,7 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
   }
 
   const handleTestConnection = async () => {
+    setTestSuccess(false)
     if (!validateForm()) return
 
     setTestingConnection(true)
@@ -121,7 +130,7 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
         : formData
       const result = await testConnection(payload)
       if (result) {
-        alert(t('session.connectionSuccess'))
+        setTestSuccess(true)
       } else {
         setError(t('session.connectionFailed'))
       }
@@ -134,6 +143,7 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setTestSuccess(false)
     if (!validateForm()) return
 
     setIsLoading(true)
@@ -174,43 +184,13 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
 
   return (
     <div className="space-y-4">
-        {/* Provider Tabs */}
-        <div className="grid grid-cols-2 gap-3 select-none">
-          <button
-            type="button"
-            onClick={() => handleProviderChange('r2')}
-            aria-pressed={activeTab === 'r2'}
-            className={`relative flex items-center justify-center gap-2 rounded-md border px-3 py-3 hover:bg-accent transition-colors ${
-              activeTab === 'r2' ? 'border-primary bg-accent' : 'border-border'
-            }`}
-          >
-            <Icons.cloud className="h-4 w-4" />
-            <span className="text-sm font-medium">{t('session.cloudflareR2')}</span>
-            {activeTab === 'r2' && (
-              <div className="absolute top-1 right-1">
-                <Icons.check className="h-4 w-4 text-primary" />
-              </div>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleProviderChange('s3')}
-            aria-pressed={activeTab === 's3'}
-            className={`relative flex items-center justify-center gap-2 rounded-md border px-3 py-3 hover:bg-accent transition-colors ${
-              activeTab === 's3' ? 'border-primary bg-accent' : 'border-border'
-            }`}
-          >
-            <Icons.server className="h-4 w-4" />
-            <span className="text-sm font-medium">{t('session.s3Compatible')}</span>
-            {activeTab === 's3' && (
-              <div className="absolute top-1 right-1">
-                <Icons.check className="h-4 w-4 text-primary" />
-              </div>
-            )}
-          </button>
+        <div className="choice-group" role="group" aria-label={t('session.provider')}>
+          <button type="button" disabled={isLoading || testingConnection} onClick={() => handleProviderChange('r2')} aria-pressed={activeTab === 'r2'}><Icons.cloud />{t('session.cloudflareR2')}</button>
+          <button type="button" disabled={isLoading || testingConnection} onClick={() => handleProviderChange('s3')} aria-pressed={activeTab === 's3'}><Icons.server />{t('session.s3Compatible')}</button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-5">
+          <fieldset disabled={isLoading || testingConnection} className="space-y-5">
           {/* Common Fields */}
           <label className="block space-y-1.5">
             <span className="text-sm font-medium">{t('session.bucketName')}</span>
@@ -261,7 +241,7 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
           {activeTab === 's3' && (
             <>
               <label className="block space-y-1.5">
-                <span className="text-sm font-medium">{t('session.endpointPlaceholder')}</span>
+                <span className="text-sm font-medium">{t('session.endpointLabel')}</span>
               <Input
                 placeholder={t('session.endpointPlaceholder')}
                 value={formData.endpoint || ''}
@@ -269,7 +249,7 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
               />
               </label>
               <label className="block space-y-1.5">
-                <span className="text-sm font-medium">{t('session.regionPlaceholder')}</span>
+                <span className="text-sm font-medium">{t('session.regionLabel')}</span>
               <Input
                 placeholder={t('session.regionPlaceholder')}
                 value={formData.region || ''}
@@ -287,8 +267,10 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
             </>
           )}
 
+          </fieldset>
+          {testSuccess && <p role="status" className="text-sm text-muted-foreground flex items-center gap-2"><Icons.check className="h-4 w-4" />{t('session.connectionSuccess')}</p>}
           {error && (
-            <div className="text-destructive text-sm select-none">{error}</div>
+            <div role="alert" className="text-destructive text-sm select-none">{error}</div>
           )}
 
           <div className="flex space-x-2">

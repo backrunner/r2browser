@@ -33,7 +33,7 @@ interface FileConflictDialogProps {
   onOpenChange: (open: boolean) => void
   conflicts: FileConflict[]
   currentIndex: number
-  onResolve: (resolution: ConflictResolution, applyToAll: boolean) => void
+  onResolve: (resolution: ConflictResolution, applyToAll: boolean) => Promise<void>
 }
 
 export function FileConflictDialog({
@@ -44,6 +44,8 @@ export function FileConflictDialog({
   onResolve,
 }: FileConflictDialogProps) {
   const [applyToAll, setApplyToAll] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const conflict = conflicts[currentIndex]
   const hasMultiple = conflicts.length > 1
@@ -51,16 +53,20 @@ export function FileConflictDialog({
 
   if (!conflict) return null
 
-  const handleResolve = (resolution: ConflictResolution) => {
-    onResolve(resolution, applyToAll)
-    // Reset applyToAll when dialog will close (cancel or apply to all)
-    if (resolution === 'cancel' || applyToAll) {
+  const handleResolve = async (resolution: ConflictResolution) => {
+    if (pending) return
+    setPending(true)
+    setError(null)
+    try {
+      await onResolve(resolution, applyToAll)
       setApplyToAll(false)
-    }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
+    } finally { setPending(false) }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={value => { if (!pending) onOpenChange(value) }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 select-none">
@@ -77,15 +83,15 @@ export function FileConflictDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
+        <div className="space-y-4 py-1">
           {/* Existing file info */}
-          <div className="rounded-md border p-3 bg-muted/30">
+          <div className="border-b pb-4">
             <div className="text-xs font-medium text-muted-foreground mb-2">Existing file</div>
             <div className="flex items-start gap-3">
-              <Icons.file className="h-8 w-8 text-muted-foreground flex-shrink-0 mt-0.5" />
+              <Icons.file className="h-5 w-5 text-muted-foreground flex-shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-sm truncate">{conflict.existingFile.name}</div>
-                <div className="text-xs text-muted-foreground mt-1 space-x-3">
+                <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-3">
                   {conflict.existingFile.size !== undefined && (
                     <span>{formatFileSize(conflict.existingFile.size)}</span>
                   )}
@@ -98,13 +104,13 @@ export function FileConflictDialog({
           </div>
 
           {/* Source file info */}
-          <div className="rounded-md border p-3 bg-muted/30">
+          <div className="border-b pb-4">
             <div className="text-xs font-medium text-muted-foreground mb-2">File to upload</div>
             <div className="flex items-start gap-3">
-              <Icons.upload className="h-8 w-8 text-primary flex-shrink-0 mt-0.5" />
+              <Icons.upload className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
                 <div className="font-medium text-sm truncate">{conflict.sourceFile.name}</div>
-                <div className="text-xs text-muted-foreground mt-1 space-x-3">
+                <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-3">
                   {conflict.sourceFile.size !== undefined && (
                     <span>{formatFileSize(conflict.sourceFile.size)}</span>
                   )}
@@ -122,6 +128,7 @@ export function FileConflictDialog({
               <Checkbox
                 id="applyToAll"
                 checked={applyToAll}
+                disabled={pending}
                 onCheckedChange={(checked) => setApplyToAll(checked === true)}
               />
               <label
@@ -134,18 +141,19 @@ export function FileConflictDialog({
           )}
         </div>
 
+        {error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
         <DialogFooter className="flex-col sm:flex-row gap-2">
-          <Button variant="outline" onClick={() => handleResolve('cancel')} className="sm:mr-auto">
+          <Button disabled={pending} variant="outline" onClick={() => void handleResolve('cancel')} className="sm:mr-auto">
             Cancel
           </Button>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => handleResolve('skip')}>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={pending} variant="outline" onClick={() => void handleResolve('skip')}>
               Skip
             </Button>
-            <Button variant="outline" onClick={() => handleResolve('rename')}>
+            <Button disabled={pending} variant="outline" onClick={() => void handleResolve('rename')}>
               Keep Both
             </Button>
-            <Button variant="default" onClick={() => handleResolve('overwrite')}>
+            <Button disabled={pending} variant="default" onClick={() => void handleResolve('overwrite')}>
               Replace
             </Button>
           </div>

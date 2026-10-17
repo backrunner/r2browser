@@ -1,8 +1,11 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useState, useEffect, useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   Dialog,
   DialogContent,
   DialogHeader,
+  DialogDescription,
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
@@ -21,7 +24,11 @@ interface CorsManagementDialogProps {
 }
 
 export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDialogProps) {
-  const { getBucketCors, updateBucketCors } = useAppStore()
+  const { t } = useTranslation()
+  const { getBucketCors, updateBucketCors } = useAppStore(useShallow(state => ({
+    getBucketCors: state.getBucketCors,
+    updateBucketCors: state.updateBucketCors,
+  })))
   const [isLoading, setIsLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -84,11 +91,15 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
   const handleSave = async () => {
     if (!bucket) return
 
+    if (corsRules.some(rule => !rule.allowed_origins.some(origin => origin.trim()) || rule.allowed_methods.length === 0 || (rule.max_age_seconds !== undefined && (!Number.isInteger(rule.max_age_seconds) || rule.max_age_seconds < 0)))) {
+      setError(t('cors.invalidRule'))
+      return
+    }
     setIsSaving(true)
     setError(null)
 
     try {
-      await updateBucketCors(bucket.name, { cors_rules: corsRules })
+      await updateBucketCors(bucket.name, { cors_rules: corsRules.map(rule => ({ ...rule, allowed_origins: rule.allowed_origins.map(value => value.trim()).filter(Boolean), allowed_headers: rule.allowed_headers.map(value => value.trim()).filter(Boolean) })) })
       onClose()
     } catch (err) {
       setError(`Failed to update CORS rules: ${err}`)
@@ -100,16 +111,17 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
   const httpMethods = ['GET', 'PUT', 'POST', 'DELETE', 'HEAD']
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
+    <Dialog open={open} onOpenChange={value => { if (!value && !isSaving) onClose() }}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Icons.settings className="h-5 w-5" />
-            <span>Manage CORS - {bucket?.name}</span>
+            <span>{t('cors.heading')}</span>
           </DialogTitle>
+          <DialogDescription className="truncate">{bucket?.name}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 overflow-auto space-y-4 py-4">
+        <div className="flex-1 min-h-0 overflow-auto space-y-4">
           {isLoading ? (
             <div className="flex items-center justify-center py-8">
               <Icons.loading className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -118,33 +130,35 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
             <>
               {corsRules.length === 0 ? (
                 <div className="text-center py-8 text-muted-foreground">
-                  <Icons.info className="h-12 w-12 mx-auto mb-2 opacity-40" />
-                  <p className="text-sm">No CORS rules configured</p>
-                  <p className="text-xs mt-1">Click "Add Rule" to create a new CORS rule</p>
+                  <Icons.info className="h-8 w-8 mx-auto mb-2 opacity-40" />
+                  <p className="text-sm">{t('cors.noRules')}</p>
+                  <p className="text-xs mt-1">{t('cors.noRulesDescription')}</p>
                 </div>
               ) : (
                 <div className="space-y-4">
                   {corsRules.map((rule, index) => (
                     <div
                       key={index}
-                      className="p-4 border border-border rounded-lg space-y-3 bg-card"
+                      className="space-y-4 border-b border-border pb-5 last:border-0"
                     >
                       <div className="flex items-center justify-between">
-                        <h4 className="font-medium text-sm">Rule {index + 1}</h4>
+                        <h4 className="font-medium text-sm">{t('cors.ruleNumber', { number: index + 1 })}</h4>
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => removeRule(index)}
+                          aria-label={`${t('common.delete')} ${t('cors.ruleNumber', { number: index + 1 })}`}
                           className="h-8 w-8 p-0 text-destructive hover:text-destructive"
                         >
                           <Icons.delete className="h-4 w-4" />
                         </Button>
                       </div>
 
-                      <div className="space-y-3">
-                        <div className="space-y-2">
-                          <Label className="text-xs">Allowed Origins (comma-separated)</Label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-2 sm:col-span-2">
+                          <Label htmlFor={`cors-origins-${index}`} className="text-xs">{t('cors.allowedOrigins')}</Label>
                           <Input
+                            id={`cors-origins-${index}`}
                             value={rule.allowed_origins.join(', ')}
                             onChange={(e) =>
                               updateRule(
@@ -158,8 +172,8 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
                           />
                         </div>
 
-                        <div className="space-y-2">
-                          <Label className="text-xs">Allowed Methods</Label>
+                        <div className="space-y-2 sm:col-span-2">
+                          <Label className="text-xs">{t('cors.allowedMethods')}</Label>
                           <div className="flex flex-wrap gap-3">
                             {httpMethods.map((method) => (
                               <label
@@ -182,8 +196,9 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
                         </div>
 
                         <div className="space-y-2">
-                          <Label className="text-xs">Allowed Headers (comma-separated)</Label>
+                          <Label htmlFor={`cors-headers-${index}`} className="text-xs">{t('cors.allowedHeaders')}</Label>
                           <Input
+                            id={`cors-headers-${index}`}
                             value={rule.allowed_headers.join(', ')}
                             onChange={(e) =>
                               updateRule(
@@ -198,12 +213,14 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
                         </div>
 
                         <div className="space-y-2">
-                          <Label className="text-xs">Max Age (seconds)</Label>
+                          <Label htmlFor={`cors-age-${index}`} className="text-xs">{t('cors.maxAge')}</Label>
                           <Input
                             type="number"
-                            value={rule.max_age_seconds || 3600}
+                            id={`cors-age-${index}`}
+                            value={rule.max_age_seconds ?? ''}
+                            min={0}
                             onChange={(e) =>
-                              updateRule(index, 'max_age_seconds', parseInt(e.target.value) || 3600)
+                              updateRule(index, 'max_age_seconds', e.target.value === '' ? undefined : Number(e.target.value))
                             }
                             className="text-sm"
                           />
@@ -226,15 +243,15 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={isSaving}>
-            Cancel
+            {t('common.cancel')}
           </Button>
           <Button variant="outline" onClick={addRule} disabled={isLoading || isSaving}>
             <Icons.plus className="h-4 w-4 mr-2" />
-            Add Rule
+            {t('cors.addRule')}
           </Button>
           <Button onClick={handleSave} disabled={isLoading || isSaving}>
             {isSaving && <Icons.loading className="h-4 w-4 animate-spin mr-2" />}
-            {isSaving ? 'Saving...' : 'Save Changes'}
+            {isSaving ? t('common.saving') : t('cors.saveChanges')}
           </Button>
         </DialogFooter>
       </DialogContent>

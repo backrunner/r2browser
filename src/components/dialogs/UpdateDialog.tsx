@@ -58,7 +58,7 @@ export function UpdateDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-4">
-          <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+          <div className="border-b pb-3 text-sm">
             <div className="flex items-center justify-between gap-3">
               <span className="text-muted-foreground">Update Channel</span>
               <span className="font-medium">{channelLabel}</span>
@@ -66,7 +66,7 @@ export function UpdateDialog({
           </div>
 
           {(status.available || status.downloading || status.readyToInstall) && (
-            <div className="space-y-2 rounded-lg border p-3">
+            <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">Current Version</span>
                 <span className="font-medium">{status.currentVersion}</span>
@@ -83,8 +83,8 @@ export function UpdateDialog({
           )}
 
           {status.updateInfo?.body && (
-            <div className="space-y-2 rounded-lg border p-3">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">
                 Release Notes
               </p>
               <p className="max-h-28 overflow-auto whitespace-pre-wrap text-sm text-muted-foreground">
@@ -102,8 +102,8 @@ export function UpdateDialog({
 
           {status.readyToInstall && (
             <div className="flex items-center justify-center py-4">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-green-500/10">
-                <Icons.check className="h-8 w-8 text-green-600 dark:text-green-400" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-green-500/10">
+                <Icons.check className="h-5 w-5 text-green-600 dark:text-green-400" />
               </div>
             </div>
           )}
@@ -119,8 +119,8 @@ export function UpdateDialog({
 
           {!status.checking && !status.available && !status.error && (
             <div className="flex items-center justify-center py-4">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
-                <Icons.check className="h-8 w-8 text-primary" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10">
+                <Icons.check className="h-5 w-5 text-primary" />
               </div>
             </div>
           )}

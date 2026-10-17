@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -9,7 +10,6 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
-import { Card, CardContent } from '@/components/ui/card'
 import { ProfileForm } from '@/components/welcome/ProfileForm'
 import { useAppStore } from '@/stores/app-store'
 import { toast } from '@/hooks/use-toast'
@@ -28,7 +28,12 @@ export function ProfileManagementDialog({
   onOpenChange,
 }: ProfileManagementDialogProps) {
   const { t } = useTranslation()
-  const { profiles, deleteProfile, setCurrentProfile, loadProfiles } = useAppStore()
+  const { profiles, deleteProfile, setCurrentProfile, loadProfiles } = useAppStore(useShallow(state => ({
+    profiles: state.profiles,
+    deleteProfile: state.deleteProfile,
+    setCurrentProfile: state.setCurrentProfile,
+    loadProfiles: state.loadProfiles,
+  })))
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [editingProfile, setEditingProfile] = useState<CloudflareProfile | null>(null)
 
@@ -110,7 +115,7 @@ export function ProfileManagementDialog({
         <div className="flex-1 overflow-auto min-h-0 -mx-6 px-6">
           {profiles.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-              <Icons.cloud className="h-16 w-16 mb-4 opacity-40" />
+              <Icons.cloud className="h-8 w-8 mb-4 text-muted-foreground" />
               <p className="text-sm font-medium mb-2">{t('profile.noProfiles')}</p>
               <p className="text-xs text-center max-w-xs mb-4">
                 {t('profile.noProfilesDescription')}
@@ -121,13 +126,13 @@ export function ProfileManagementDialog({
               </Button>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-0">
               {profiles.map((profile) => (
-                <Card
+                <div
                   key={profile.id}
-                  className="cursor-pointer hover:shadow-md transition-all duration-200 border-border hover:border-primary/50"
+                  className="border-b border-border/60 last:border-0"
                 >
-                  <CardContent className="p-3">
+                  <div className="py-4">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center space-x-3 flex-1 min-w-0">
                         <div className="flex-shrink-0">
@@ -155,6 +160,8 @@ export function ProfileManagementDialog({
                           variant="ghost"
                           size="sm"
                           className="h-8 w-8 p-0"
+                          title={t('common.edit')}
+                          aria-label={`${t('common.edit')} ${profile.name}`}
                           onClick={(e) => {
                             e.stopPropagation()
                             handleEditProfile(profile)
@@ -166,6 +173,8 @@ export function ProfileManagementDialog({
                           variant="ghost"
                           size="sm"
                           className="h-8 w-8 p-0 text-muted-foreground hover:text-destructive"
+                          title={t('common.delete')}
+                          aria-label={`${t('common.delete')} ${profile.name}`}
                           onClick={(e) => {
                             e.stopPropagation()
                             handleDeleteProfile(profile)
@@ -175,8 +184,8 @@ export function ProfileManagementDialog({
                         </Button>
                       </div>
                     </div>
-                  </CardContent>
-                </Card>
+                  </div>
+                </div>
               ))}
             </div>
           )}
@@ -193,6 +202,7 @@ export function ProfileManagementDialog({
             variant="ghost"
             size="sm"
             className="h-8 w-8 p-0 -ml-2"
+            aria-label={t('welcome.backToMain')}
             onClick={handleBack}
           >
             <Icons.back className="h-4 w-4" />
