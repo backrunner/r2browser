@@ -71,13 +71,79 @@ function realm(label, eventBus = bus(), invoke = async () => undefined, storage 
     if (cache.has(filename)) return cache.get(filename).exports
     const module = { exports: {} }
     cache.set(filename, module)
-    const output = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText
+    const output = ts.transpileModule(readFileSync(filename, 'utf8'), { fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX } }).outputText
     const fn = vm.runInContext(`(function(require,module,exports){${output}\n})`, context, { filename })
     fn(child => load(child, dirname(filename)), module, module.exports)
     return module.exports
   }
   return { load, effects, currentWindow, windowEvents, dispose: () => { timers.forEach(clearTimeout); timers.forEach(clearInterval) } }
 }
+
+test('corrupt persisted preferences cannot crash task queues or overwrite store actions', t => {
+  const storage = new Map([
+    ['r2browser-preferences', JSON.stringify({ state: { maxConcurrentUploads: 0, maxConcurrentDownloads: -5, updateChannel: 'nightly', askDownloadLocation: 'false', setUpdateChannel: null } })],
+    ['r2browser-storage', JSON.stringify({ state: { viewMode: 'invalid', sortBy: 'invalid', sortOrder: false, currentSession: session('injected'), loadSessions: null } })],
+  ])
+  const context = realm('main', bus(), async () => undefined, storage)
+  t.after(context.dispose)
+  const preferences = context.load('@/stores/preferences-store').usePreferencesStore.getState()
+  assert.equal(preferences.maxConcurrentUploads, 1)
+  assert.equal(preferences.maxConcurrentDownloads, 1)
+  assert.equal(preferences.updateChannel, 'stable')
+  assert.equal(preferences.askDownloadLocation, false)
+  assert.equal(typeof preferences.setUpdateChannel, 'function')
+  const app = context.load('@/stores/app-store').useAppStore.getState()
+  assert.equal(app.currentSession, null)
+  assert.equal(typeof app.loadSessions, 'function')
+  assert.equal(app.viewMode, 'list')
+  assert.equal(app.sortBy, 'name')
+  assert.equal(app.sortOrder, 'asc')
+})
+
+test('failed task creation leaves a dismissible local error without deleting a backend record', async t => {
+  const calls = []
+  const context = realm('main', bus(), async (command) => { calls.push(command); if (command === 'create_task') throw new Error('synthetic storage failure') })
+  t.after(context.dispose)
+  const store = context.load('@/stores/app-store').useAppStore
+  store.getState().setCurrentSession(session('s'))
+  await store.getState().enqueueUploadsFromPaths(['/synthetic/file.txt'], '')
+  const task = store.getState().uploads[0]
+  assert.equal(task.status, 'error')
+  assert.ok(task.id.startsWith('local-'))
+  await store.getState().removeUpload(task.id)
+  assert.equal(store.getState().uploads.length, 0)
+  assert.ok(!calls.includes('delete_task'))
+})
+
+test('undoing folder creation never deletes objects subsequently uploaded into the folder', async t => {
+  const calls = []
+  const context = realm('main', bus(), async (command, args) => { calls.push({ command, args }); if (command === 'list_objects') return { objects: [], common_prefixes: [], is_truncated: false } })
+  t.after(context.dispose)
+  const store = context.load('@/stores/app-store').useAppStore
+  store.getState().setCurrentSession(session('s'))
+  store.getState().pushOperation({ type: 'create_folder', description: 'fixture', data: { createFolder: { folderKey: 'new/' } } })
+  await store.getState().undo()
+  assert.ok(!calls.some(call => call.command === 'delete_folder'))
+  assert.ok(calls.some(call => call.command === 'delete_object' && call.args.key === 'new/.folder'))
+})
+
+test('late access metadata cannot restore credentials replaced by a newer session refresh', async t => {
+  const response = deferred()
+  const context = realm('main', bus(), async command => { if (command === 'record_session_access') return response.promise })
+  t.after(context.dispose)
+  const store = context.load('@/stores/app-store').useAppStore
+  const original = { ...session('s', 'old-bucket'), last_accessed: '2026-10-17T00:00:00Z', access_count: 1 }
+  store.setState({ sessions: [original], currentSession: original })
+  const access = store.getState().recordSessionAccess('s')
+  await tick()
+  const changed = { ...original, name: 'Updated connection', config: { ...original.config, bucket_name: 'new-bucket' } }
+  store.setState({ sessions: [changed], currentSession: changed })
+  response.resolve({ ...original, last_accessed: '2026-10-18T00:00:00Z', access_count: 2 })
+  await access
+  assert.equal(store.getState().currentSession.config.bucket_name, 'new-bucket')
+  assert.equal(store.getState().sessions[0].name, 'Updated connection')
+  assert.equal(store.getState().currentSession.access_count, 2)
+})
 
 test('tab transfer retries a mounting destination and sends no credentials', async t => {
   const events = bus()
@@ -282,4 +348,128 @@ test('beta builds default to beta while an existing stable preference is preserv
   t.after(() => { fresh.dispose(); saved.dispose() })
   assert.equal(fresh.load('@/stores/preferences-store').usePreferencesStore.getState().updateChannel, 'beta')
   assert.equal(saved.load('@/stores/preferences-store').usePreferencesStore.getState().updateChannel, 'stable')
+})
+
+test('directory pages appear before later pages finish and deduplicate keys', async t => {
+  const next = deferred(); let calls = 0
+  const window = realm('main', bus(), async command => {
+    if (command !== 'list_objects') return
+    calls++
+    if (calls === 1) return { objects: [{ key: 'first.txt', size: 1, last_modified: '' }], common_prefixes: [], is_truncated: true, continuation_token: 'next' }
+    return next.promise
+  }); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.getState().setCurrentSession(session('s'))
+  const loading = app.getState().navigateToPath('')
+  await tick()
+  assert.deepEqual(Array.from(app.getState().files, file => file.key), ['first.txt'])
+  next.resolve({ objects: [{ key: 'first.txt', size: 1, last_modified: '' }, { key: 'second.txt', size: 2, last_modified: '' }], common_prefixes: [], is_truncated: false })
+  await loading
+  assert.equal(app.getState().files.length, 2)
+})
+
+test('invalid pagination tokens cannot loop indefinitely', async t => {
+  let calls = 0
+  const window = realm('main', bus(), async command => {
+    if (command === 'list_objects') { calls++; return { objects: [], common_prefixes: [], is_truncated: true, continuation_token: 'repeated' } }
+  }); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.getState().setCurrentSession(session('s'))
+  await app.getState().navigateToPath('')
+  assert.equal(calls, 2)
+  assert.match(app.getState().error, /pagination token/)
+  assert.equal(app.getState().isLoading, false)
+})
+
+test('folder moves stay bound to their original session across navigation', async t => {
+  const first = deferred(); const moves = []
+  const window = realm('main', bus(), async (command, args) => {
+    if (command === 'list_all_objects_with_prefix') return [{ key: 'from/a' }, { key: 'from/b' }]
+    if (command === 'move_object') { moves.push(args); if (moves.length === 1) await first.promise }
+  }); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.getState().setCurrentSession(session('a'))
+  const moving = app.getState().movePrefixContents('from', 'to', true)
+  await tick(); app.getState().setCurrentSession(session('b')); first.resolve(); await moving
+  assert.equal(moves.length, 2)
+  assert.ok(moves.every(move => move.sessionId === 'a'))
+})
+
+test('undo is serialized and a late undo cannot restore another session history', async t => {
+  const pending = deferred(); let moves = 0
+  const window = realm('main', bus(), async command => { if (command === 'move_object') { moves++; await pending.promise } }); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.getState().setCurrentSession(session('a'))
+  app.getState().pushOperation({ type: 'rename', description: 'synthetic', data: { rename: { oldKey: 'old', newKey: 'new' } } })
+  const first = app.getState().undo(); const second = app.getState().undo()
+  await tick(); assert.equal(moves, 1)
+  app.getState().setCurrentSession(session('b')); pending.resolve(); await Promise.all([first, second])
+  assert.equal(app.getState().operationHistory.past.length, 0)
+  assert.equal(app.getState().operationHistory.future.length, 0)
+})
+
+test('failed deletions preserve visible tasks and report file deletion failure', async t => {
+  const window = realm('main', bus(), async command => { if (command === 'delete_objects' || command === 'delete_task') throw new Error('synthetic failure') }); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.getState().setCurrentSession(session('s'))
+  app.setState({ selectedFiles: ['keep'], uploads: [{ id: 'completed', status: 'completed' }] })
+  await assert.rejects(app.getState().deleteSelectedFiles(), /synthetic failure/)
+  await assert.rejects(app.getState().removeUpload('completed'), /synthetic failure/)
+  assert.equal(app.getState().uploads.length, 1)
+  assert.equal(app.getState().selectedFiles[0], 'keep')
+})
+
+test('S3 path uploads use native streaming with a shared bounded queue', async t => {
+  const pending = deferred(); const calls = []; let created = 0, active = 0, peak = 0
+  const window = realm('main', bus(), async (command, args) => {
+    calls.push({ command, args })
+    if (command === 'create_task') return { id: `task-${++created}` }
+    if (command === 'upload_object_with_progress') {
+      active++; peak = Math.max(peak, active)
+      await pending.promise; active--
+    }
+  }); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.getState().setCurrentSession(session('s'))
+  const uploading = app.getState().enqueueUploadsFromPaths(Array.from({ length: 7 }, (_, i) => `/synthetic/file-${i}`), '')
+  await tick()
+  assert.equal(calls.filter(call => call.command === 'upload_object_with_progress').length, 3)
+  pending.resolve(); await uploading
+  assert.equal(peak, 3)
+  assert.equal(calls.filter(call => call.command === 'upload_object_with_progress').length, 7)
+  assert.ok(!calls.some(call => call.command === 'generate_presigned_url'))
+})
+
+test('listener setup failure marks a native task failed instead of leaving it active', async t => {
+  const events = bus(); events.listen = async () => { throw new Error('listener unavailable') }
+  const calls = []
+  const window = realm('main', events, async (command, args) => { calls.push({ command, args }); if (command === 'create_task') return { id: 'task' } }); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.getState().setCurrentSession(session('s'))
+  await app.getState().enqueueUploadsFromPaths(['/synthetic/file'], '')
+  assert.equal(app.getState().uploads[0].status, 'error')
+  assert.ok(calls.some(call => call.command === 'update_task_status' && call.args.status === 'failed'))
+  assert.ok(!calls.some(call => call.command === 'upload_object_with_progress'))
+})
+
+test('first preference writes in two fresh windows preserve both user changes', t => {
+  const storage = new Map()
+  const first = realm('main', bus(), undefined, storage), second = realm('manager-test', bus(), undefined, storage)
+  t.after(() => { first.dispose(); second.dispose() })
+  const a = first.load('@/stores/app-store').useAppStore
+  const b = second.load('@/stores/app-store').useAppStore
+  a.getState().setViewMode('grid')
+  b.getState().setSortOrder('desc')
+  const saved = JSON.parse(storage.get('r2browser-storage')).state
+  assert.equal(saved.viewMode, 'grid')
+  assert.equal(saved.sortOrder, 'desc')
+})
+
+test('invalid preference JSON falls back to defaults and remains editable', t => {
+  const storage = new Map([['r2browser-storage', '{broken']])
+  const window = realm('main', bus(), undefined, storage); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  assert.equal(app.getState().viewMode, 'list')
+  app.getState().setViewMode('grid')
+  assert.equal(JSON.parse(storage.get('r2browser-storage')).state.viewMode, 'grid')
 })

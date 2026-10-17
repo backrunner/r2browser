@@ -3,6 +3,9 @@ import { persist } from 'zustand/middleware'
 import { invoke } from '@tauri-apps/api/core'
 import {
   StorageConfig,
+  FileItem,
+  S3Object,
+  S3ListResult as ListObjectsResponse,
   SessionData,
   SessionStats,
   UploadTask,
@@ -21,48 +24,18 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { logger, logError } from '../lib/logger'
 import { normalizePath, getFolderFromKey, getContentTypeFromExtension } from '../lib/file'
 import { useTabStore } from './tab-store'
-import { sharedPreferencesStorage } from '@/lib/shared-preferences-storage'
+import { usePreferencesStore } from './preferences-store'
+import { restorePreferences, sharedPreferencesStorage } from '@/lib/shared-preferences-storage'
+import { createTaskLimiter } from '@/lib/task-limiter'
 
 const listen: ReturnType<typeof getCurrentWebviewWindow>['listen'] = (event, handler) => getCurrentWebviewWindow().listen(event, handler)
 
-// Optional: dynamically import Tauri fs plugin for reading files from OS drops
-let fsModulePromise: Promise<{ readFile: (p: string) => Promise<Uint8Array> } | null> | null = null
-async function getFsModule() {
-  if (!fsModulePromise) {
-    fsModulePromise = import('@tauri-apps/plugin-fs')
-      .then((m: { readFile: (p: string) => Promise<Uint8Array> }) => m)
-      .catch(() => null)
-  }
-  return fsModulePromise
-}
-
-// Use types from the types file
-interface FileItem {
-  name: string
-  key: string
-  type: 'file' | 'folder'
-  size?: number
-  lastModified?: Date
-  contentType?: string
-}
-
-interface ListObjectsResponse {
-  objects: S3Object[]
-  common_prefixes: string[]
-  continuation_token?: string
-  is_truncated: boolean
-  prefix?: string
-}
-
-interface S3Object {
-  key: string
-  size: number
-  last_modified: string
-  etag: string
-  storage_class?: string
-  content_type?: string
-  metadata?: Record<string, string>
-}
+const runUpload = createTaskLimiter(usePreferencesStore.getState().maxConcurrentUploads)
+const runDownload = createTaskLimiter(usePreferencesStore.getState().maxConcurrentDownloads)
+usePreferencesStore.subscribe(state => {
+  runUpload.setConcurrency(state.maxConcurrentUploads)
+  runDownload.setConcurrency(state.maxConcurrentDownloads)
+})
 
 const OBJECT_LIST_PAGE_SIZE = 1000
 const BROWSER_UPLOAD_PATH_PREFIX = 'browser://'
@@ -73,11 +46,68 @@ const resumingTasks = new Set<string>()
 let sessionLoadRequest = 0
 let profileLoadRequest = 0
 let bucketLoadRequest = 0
+let historyOperationRunning = false
 
 async function createBackendTask(params: Record<string, unknown>): Promise<BackendTask> {
   useAppStore.setState(state => ({ pendingTaskCreations: state.pendingTaskCreations + 1 }))
   try { return await invoke<BackendTask>('create_task', params) }
   finally { useAppStore.setState(state => ({ pendingTaskCreations: state.pendingTaskCreations - 1 })) }
+}
+
+/** Native uploads and downloads share task creation, listener cleanup and failure handling. */
+async function startNativeTask(task: UploadTask, sessionId: string, localPath: string, contentType?: string) {
+  let backendId: string | undefined
+  let unlisten: (() => void) | undefined
+  const download = task.type === 'download'
+  const update = (changes: Partial<UploadTask>) => useAppStore.setState(state => ({
+    uploads: state.uploads.map(upload => upload.id === (backendId ?? task.id) ? { ...upload, ...changes } : upload),
+  }))
+  try {
+    const backend = await createBackendTask({ sessionId, taskType: download ? 'download' : 'upload', localPath, remoteKey: task.key, contentType: contentType ?? null, totalSize: task.size })
+    backendId = backend.id
+    const interruption = getTaskInterruption(task.id)
+    activeTaskInterruptions.delete(task.id)
+    if (interruption) {
+      activeTaskInterruptions.set(backend.id, interruption)
+      await invoke(interruption === 'paused' ? 'pause_task' : 'cancel_task', { taskId: backend.id })
+      useAppStore.setState(state => ({ uploads: interruption === 'cancelled'
+        ? state.uploads.filter(upload => upload.id !== task.id)
+        : state.uploads.map(upload => upload.id === task.id ? { ...upload, id: backend.id, status: 'paused' } : upload) }))
+      return
+    }
+    useAppStore.setState(state => ({ uploads: state.uploads.map(upload => upload.id === task.id ? { ...upload, id: backend.id, status: 'uploading' } : upload) }))
+    unlisten = await listen<Record<string, number | string>>(download ? 'download_progress' : 'upload_progress', event => {
+      const progress = event.payload
+      if (progress.task_id !== backend.id || getTaskInterruption(backend.id)) return
+      const loaded = Number(download ? progress.downloaded : progress.uploaded)
+      const total = Number(progress.total)
+      update({ loaded, size: total, progress: total > 0 ? Math.min(100, Math.floor(loaded * 100 / total)) : 0, speedBps: Number(progress.speed_bps ?? 0), updatedAt: Date.now() })
+    })
+    await invoke('update_task_status', { taskId: backend.id, status: 'in_progress', errorMessage: null })
+    if (download) {
+      await invoke('download_object_with_progress', { sessionId, key: task.key, savePath: localPath, taskId: backend.id, resumeFrom: null })
+    } else {
+      await invoke('upload_object_with_progress', { sessionId, key: task.key, filePath: localPath, taskId: backend.id, contentType: contentType ?? null })
+    }
+    await invoke('update_task_status', { taskId: backend.id, status: 'completed', errorMessage: null })
+    const completed = useAppStore.getState().uploads.find(upload => upload.id === backend.id)
+    update({ status: 'completed', loaded: completed?.size ?? 0, progress: 100, speedBps: 0 })
+    const app = useAppStore.getState()
+    if (!download && app.currentSession?.id === sessionId && normalizePath(app.currentPath) === getFolderFromKey(task.key)) {
+      app.addFileToList({ key: task.key, name: task.name, size: completed?.size, type: 'file', contentType, lastModified: new Date() })
+    }
+  } catch (error) {
+    if (getTaskInterruption(backendId ?? task.id) || isUserInterruptedError(error)) return
+    const message = error instanceof Error ? error.message : String(error)
+    if (backendId) await invoke('update_task_status', { taskId: backendId, status: 'failed', errorMessage: message }).catch(() => undefined)
+    // Task creation can fail before the local placeholder has been replaced.
+    useAppStore.setState(state => ({ uploads: state.uploads.map(upload => upload.id === (backendId ?? task.id) || upload.id === task.id ? { ...upload, status: 'error', error: message, speedBps: 0 } : upload) }))
+    await logError(error, 'Native transfer failed')
+    if (download) throw error
+  } finally {
+    unlisten?.()
+    activeTaskInterruptions.delete(task.id)
+  }
 }
 
 function getTaskMultipartInfo(task: BackendTask): MultipartInfo | undefined {
@@ -112,10 +142,11 @@ function sortSessionsByLastAccessed(sessions: SessionData[]): SessionData[] {
   )
 }
 
-async function listAllDirectoryPages(sessionId: string, prefix = ''): Promise<ListObjectsResponse> {
+async function listAllDirectoryPages(sessionId: string, prefix: string, onPage: (page: ListObjectsResponse) => boolean): Promise<void> {
   const objects: S3Object[] = []
   const commonPrefixes = new Set<string>()
   let continuationToken: string | null = null
+  const tokens = new Set<string>()
 
   do {
     const response: ListObjectsResponse = await invoke('list_objects', {
@@ -127,16 +158,15 @@ async function listAllDirectoryPages(sessionId: string, prefix = ''): Promise<Li
 
     objects.push(...response.objects)
     response.common_prefixes.forEach((commonPrefix: string) => commonPrefixes.add(commonPrefix))
+    if (!onPage({ ...response, objects, common_prefixes: [...commonPrefixes] })) return
+    if (!response.is_truncated) return
     continuationToken = response.continuation_token ?? null
+    if (!continuationToken || tokens.has(continuationToken)) {
+      throw new Error('Storage returned an invalid pagination token')
+    }
+    tokens.add(continuationToken)
   } while (continuationToken)
 
-  return {
-    objects,
-    common_prefixes: Array.from(commonPrefixes),
-    continuation_token: continuationToken ?? undefined,
-    is_truncated: false,
-    prefix: prefix || undefined,
-  }
 }
 
 async function listAllObjectsWithPrefix(sessionId: string, prefix: string): Promise<S3Object[]> {
@@ -317,7 +347,7 @@ interface AppActions {
   clearSelection: () => void
   deleteSelectedFiles: (skipRefresh?: boolean) => Promise<void>
   uploadFile: (key: string, filePath: string, contentType?: string) => Promise<void>
-  downloadFile: (key: string, savePath: string) => Promise<void>
+  downloadFile: (key: string, savePath: string, sessionId?: string) => Promise<void>
   copyObject: (sourceKey: string, destKey: string, skipRefresh?: boolean) => Promise<void>
   moveObject: (sourceKey: string, destKey: string, skipRefresh?: boolean) => Promise<void>
   copyPrefixContents: (sourcePrefix: string, targetPrefix: string, skipRefresh?: boolean) => Promise<string[]>
@@ -493,15 +523,17 @@ export const useAppStore = create<AppState & AppActions>()(
           const updatedSession = await invoke<SessionData>('record_session_access', { sessionId })
 
           set((state) => {
+            const updateAccess = (session: SessionData) => session.id === sessionId
+              && (!session.last_accessed || Date.parse(updatedSession.last_accessed) >= Date.parse(session.last_accessed))
+              ? { ...session, last_accessed: updatedSession.last_accessed, access_count: Math.max(session.access_count, updatedSession.access_count) }
+              : session
             const nextSessions = sortSessionsByLastAccessed(
-              state.sessions.map((session) => (
-                session.id === sessionId ? updatedSession : session
-              ))
+              state.sessions.map(updateAccess)
             )
 
             return {
               sessions: nextSessions,
-              currentSession: state.currentSession?.id === sessionId ? updatedSession : state.currentSession,
+              currentSession: state.currentSession ? updateAccess(state.currentSession) : null,
             }
           })
 
@@ -600,7 +632,7 @@ export const useAppStore = create<AppState & AppActions>()(
           if (JSON.stringify(previous) !== JSON.stringify(current)) get().setCurrentProfile(current)
         } catch (error) {
           await logError(error, 'Failed to load profiles')
-          set({ profiles: [] })
+          if (request === profileLoadRequest) set({ error: 'Failed to load profiles. Existing profiles were kept.' })
         }
       },
 
@@ -769,6 +801,7 @@ export const useAppStore = create<AppState & AppActions>()(
           : [...navigationHistory, normalizedPath]
         set({
           currentPath: normalizedPath,
+          files: normalizedPath === get().currentPath ? get().files : [],
           selectedFiles: [],
           navigationHistory: newHistory.slice(-50) // Keep last 50 entries
         })
@@ -817,8 +850,8 @@ export const useAppStore = create<AppState & AppActions>()(
         set({ isLoading: true, error: null })
 
         try {
-          const response = await listAllDirectoryPages(sessionId, requestPrefix)
-
+          await listAllDirectoryPages(sessionId, requestPrefix, response => {
+          if (requestId !== latestFileLoadRequestId) return false
           // Process objects into file items
           const fileMap = new Map<string, FileItem>()
           const prefixLength = requestPrefix.length
@@ -904,6 +937,8 @@ export const useAppStore = create<AppState & AppActions>()(
           if (shouldApplyResult) {
             set({ files, isLoading: false })
           }
+          return shouldApplyResult
+          })
         } catch (error) {
           const state = get()
           const shouldApplyError =
@@ -1043,13 +1078,14 @@ export const useAppStore = create<AppState & AppActions>()(
           })
 
           // Remove deleted files from the list
-          if (!skipRefresh) {
+          if (!skipRefresh && get().currentSession?.id === currentSession.id) {
             get().removeFilesFromList(selectedFiles)
           }
-          set({ selectedFiles: [], isLoading: false })
+          if (get().currentSession?.id === currentSession.id) set({ selectedFiles: [], isLoading: false })
         } catch (error) {
           await logError(error, 'Failed to delete files')
-          set({ error: `Failed to delete files: ${error}`, isLoading: false })
+          if (get().currentSession?.id === currentSession.id) set({ error: `Failed to delete files: ${error}`, isLoading: false })
+          throw error
         }
       },
 
@@ -1073,156 +1109,12 @@ export const useAppStore = create<AppState & AppActions>()(
         }
       },
 
-      downloadFile: async (key: string, savePath: string) => {
-        const { currentSession } = get()
-        if (!currentSession) throw new Error('No active session')
-
-        try {
-          await logger.info('Starting download')
-
-          // Get file metadata to determine size
-          let fileSize = 0
-          try {
-            const metadata = await invoke('get_object_metadata', {
-              sessionId: currentSession.id,
-              key
-            })
-            fileSize = (metadata as { size?: number })?.size || 0
-          } catch (error) {
-            await logger.warn('Failed to get file size, continuing with size 0', 'app-store', { error: error instanceof Error ? error.message : String(error) })
-          }
-
-          // Create persistent backend task
-          const fileName = key.split('/').pop() || 'download'
-          const backendTask = await createBackendTask({
-            sessionId: currentSession.id,
-            taskType: 'download',
-            localPath: savePath,
-            remoteKey: key,
-            contentType: null,
-            totalSize: fileSize,
-          })
-
-          await logger.info('Created backend download task')
-
-          // Add to frontend task list
-          const downloadTask: UploadTask = {
-            id: backendTask.id,
-            name: fileName,
-            key,
-            type: 'download',
-            size: fileSize,
-            loaded: 0,
-            progress: 0,
-            speedBps: 0,
-            status: 'pending',
-            startedAt: Date.now(),
-            updatedAt: Date.now(),
-          }
-
-          set(state => ({
-            uploads: [...state.uploads, downloadTask]
-          }))
-
-          // Update backend task status to in_progress
-          await invoke('update_task_status', {
-            taskId: backendTask.id,
-            status: 'in_progress',
-            errorMessage: null,
-          })
-
-          // Update frontend status
-          set(state => ({
-            uploads: state.uploads.map(u => u.id === backendTask.id ? { ...u, status: 'uploading' } : u)
-          }))
-
-          // Listen for download progress events
-          const unlistenProgress = await listen('download_progress', (e: { payload: { task_id: string; downloaded: number; total: number; speed_bps?: number } }) => {
-            const p = e.payload
-            if (!p || p.task_id !== backendTask.id) return
-
-            const downloaded = Number(p.downloaded || 0)
-            const total = Number(p.total || 0)
-            const progress = total > 0 ? Math.floor((downloaded / total) * 100) : 0
-            const speed = Number(p.speed_bps || 0)
-
-            set(state => ({
-              uploads: state.uploads.map(u => u.id === backendTask.id ? {
-                ...u,
-                loaded: downloaded,
-                size: total || u.size,
-                progress,
-                speedBps: speed,
-                updatedAt: Date.now(),
-              } : u)
-            }))
-          })
-
-          try {
-            // Use resumable download with progress
-            await invoke('download_object_with_progress', {
-              sessionId: currentSession.id,
-              key,
-              savePath,
-              taskId: backendTask.id,
-              resumeFrom: null, // Start from beginning
-            })
-
-            // Mark as completed
-            set(state => ({
-              uploads: state.uploads.map(u => u.id === backendTask.id ? {
-                ...u,
-                progress: 100,
-                loaded: u.size,
-                speedBps: 0,
-                status: 'completed'
-              } : u)
-            }))
-
-            // Update backend task as completed
-            await invoke('update_task_status', {
-              taskId: backendTask.id,
-              status: 'completed',
-              errorMessage: null,
-            })
-
-            await logger.info('Download completed')
-          } catch (error) {
-            if (getTaskInterruption(backendTask.id) || isUserInterruptedError(error)) return
-            const errorMsg = error instanceof Error ? error.message : String(error)
-
-            // Update frontend as error
-            set(state => ({
-              uploads: state.uploads.map(u => u.id === backendTask.id ? {
-                ...u,
-                status: 'error',
-                error: errorMsg
-              } : u)
-            }))
-
-            // Update backend task as failed
-            await invoke('update_task_status', {
-              taskId: backendTask.id,
-              status: 'failed',
-              errorMessage: errorMsg,
-            })
-
-            await logError(error, 'Download failed')
-            throw error
-          } finally {
-            // Clean up event listener
-            if (unlistenProgress) {
-              try {
-                unlistenProgress()
-              } catch (err) {
-                await logError(err, 'Failed to unlisten download_progress')
-              }
-            }
-          }
-        } catch (error) {
-          await logError(error, 'Failed to download file')
-          throw error
-        }
+      downloadFile: async (key, savePath, sourceSessionId) => {
+        const sessionId = sourceSessionId ?? get().currentSession?.id
+        if (!sessionId) throw new Error('No active session')
+        const task: UploadTask = { id: `local-${crypto.randomUUID()}`, name: key.split('/').pop() || 'download', key, type: 'download', size: 0, loaded: 0, progress: 0, speedBps: 0, status: 'pending', startedAt: Date.now() }
+        set(state => ({ uploads: [...state.uploads, task] }))
+        await runDownload(() => startNativeTask(task, sessionId, savePath))
       },
 
       copyObject: async (sourceKey: string, destKey: string, skipRefresh = false) => {
@@ -1288,7 +1180,7 @@ export const useAppStore = create<AppState & AppActions>()(
         for (const object of objects) {
           const relativePath = object.key.substring(normalizedSourcePrefix.length)
           const destinationKey = `${normalizedTargetPrefix}${relativePath}`
-          await get().copyObject(object.key, destinationKey, true)
+          await invoke('copy_object', { sessionId: currentSession.id, sourceKey: object.key, destKey: destinationKey })
           copiedKeys.push(destinationKey)
         }
 
@@ -1320,7 +1212,7 @@ export const useAppStore = create<AppState & AppActions>()(
         for (const object of objects) {
           const relativePath = object.key.substring(normalizedSourcePrefix.length)
           const destinationKey = `${normalizedTargetPrefix}${relativePath}`
-          await get().moveObject(object.key, destinationKey, true)
+          await invoke('move_object', { sessionId: currentSession.id, sourceKey: object.key, destKey: destinationKey })
           movedEntries.push({ sourceKey: object.key, destKey: destinationKey })
         }
 
@@ -1405,7 +1297,8 @@ export const useAppStore = create<AppState & AppActions>()(
             lastModified: new Date(),
             type: 'folder',
           }
-          get().addFileToList(newFolder)
+          if (get().currentSession?.id !== currentSession.id) return
+          if (getFolderFromKey(folderPrefix.slice(0, -1)) === normalizePath(get().currentPath)) get().addFileToList(newFolder)
           get().pushOperation({
             type: 'create_folder',
             description: `Create folder ${folderName}`,
@@ -1434,7 +1327,7 @@ export const useAppStore = create<AppState & AppActions>()(
           })
 
           // Remove folder from the list
-          if (!skipRefresh) {
+          if (!skipRefresh && get().currentSession?.id === currentSession.id) {
             get().removeFilesFromList([folderPrefix])
           }
         } catch (error) {
@@ -1456,7 +1349,7 @@ export const useAppStore = create<AppState & AppActions>()(
         })
 
         const now = Date.now()
-        const base = targetPath || get().currentPath || ''
+        const base = targetPath
 
         // Create tasks and compute keys
         const newTasks: UploadTask[] = files.map((f) => {
@@ -1484,7 +1377,7 @@ export const useAppStore = create<AppState & AppActions>()(
         set(state => ({ uploads: [...state.uploads, ...newTasks] }))
 
         // Start uploads with backend task creation for persistence
-        await Promise.all(newTasks.map(async (task, i) => {
+        await Promise.all(newTasks.map((task, i) => runUpload(async () => {
           const file = files[i]
           let activeTaskId = task.id
           let backendTaskId: string | null = null
@@ -1544,6 +1437,7 @@ export const useAppStore = create<AppState & AppActions>()(
               expiresIn: 900,
             })
 
+            if (getTaskInterruption(backendTask.id) || !get().uploads.some(upload => upload.id === backendTask.id && upload.status === 'uploading')) return
             await new Promise<void>((resolve, reject) => {
               const xhr = new XMLHttpRequest()
               activeBrowserUploads.set(backendTask.id, xhr)
@@ -1715,7 +1609,7 @@ export const useAppStore = create<AppState & AppActions>()(
               } : u)
             }))
           }
-        }))
+        })))
       },
 
       getActiveUploadCount: () => {
@@ -1723,16 +1617,22 @@ export const useAppStore = create<AppState & AppActions>()(
         return uploads.filter(u => u.status === 'pending' || u.status === 'uploading').length
       },
       removeUpload: async (id: string) => {
-        // Remove from frontend first
-        set(state => ({ uploads: state.uploads.filter(u => u.id !== id) }))
-
-        // Try to delete from backend (using task ID)
+        const task = get().uploads.find(upload => upload.id === id)
+        if (!task || task.status === 'pending' || task.status === 'uploading') return
+        if (id.startsWith('local-')) {
+          // A failed create_task has no persistent record to delete.
+          if (task.status !== 'error') return
+          set(state => ({ uploads: state.uploads.filter(upload => upload.id !== id) }))
+          activeTaskInterruptions.delete(id)
+          return
+        }
         try {
           await invoke('delete_task', { taskId: id })
-          await logger.info('Deleted backend task')
+          set(state => ({ uploads: state.uploads.filter(upload => upload.id !== id) }))
+          activeTaskInterruptions.delete(id)
         } catch (error) {
-          await logger.warn('Failed to delete backend task', 'app-store', { taskId: id, error: error instanceof Error ? error.message : String(error) })
-          // Continue anyway since frontend task is already removed
+          await logError(error, 'Failed to delete task')
+          throw error
         }
       },
 
@@ -1749,6 +1649,9 @@ export const useAppStore = create<AppState & AppActions>()(
           // Get task details from backend
           const task = await invoke<BackendTask>('prepare_task_resume', { taskId })
           prepared = true
+          if (!getTaskInterruption(taskId)) set(state => ({ uploads: state.uploads.map(upload => upload.id === taskId ? { ...upload, status: 'pending', error: undefined } : upload) }))
+          await ('Download' in task.task_type ? runDownload : runUpload)(async () => {
+          if (getTaskInterruption(taskId)) return
           await logger.debug('Retrieved task for resume', 'app-store', { task })
 
           // Extract task info
@@ -2075,6 +1978,7 @@ export const useAppStore = create<AppState & AppActions>()(
               }
             }
           }
+          })
         } catch (error) {
           if (getTaskInterruption(taskId) || isUserInterruptedError(error)) return
           if (prepared) await invoke('update_task_status', { taskId, status: 'failed', errorMessage: String(error) }).catch(() => undefined)
@@ -2170,188 +2074,15 @@ export const useAppStore = create<AppState & AppActions>()(
           sessionId: currentSession.id
         })
 
-        const base = targetPath || get().currentPath || ''
+        const base = targetPath
         const folder = base ? (base.endsWith('/') ? base : `${base}/`) : ''
 
-        // If R2 (or to avoid CORS), use backend upload with progress directly
-        if (currentSession.config.type === 'r2') {
-          await logger.debug('Using backend upload for R2', 'app-store')
-          const now = Date.now()
-          const newTasks: UploadTask[] = paths.map((fullPath) => {
-            const name = fullPath.split(/\\|\//).pop() || 'file'
-            const key = `${folder}${name}`
-            return {
-              id: `local-${crypto.randomUUID()}`,
-              name,
-              key,
-              type: 'upload',
-              size: 0,
-              loaded: 0,
-              progress: 0,
-              speedBps: 0,
-              status: 'pending',
-              startedAt: now,
-              updatedAt: now,
-            }
-          })
-          await logger.debug('Adding path-based tasks to queue', 'app-store', {
-            taskCount: newTasks.length,
-            tasks: newTasks.map(t => ({ name: t.name, key: t.key }))
-          })
-          set(state => ({ uploads: [...state.uploads, ...newTasks] }))
-
-          await Promise.all(newTasks.map(async (task, i) => {
-            const fullPath = paths[i]
-            let activeTaskId = task.id
-            let backendTaskId: string | null = null
-            let unlistenProgress: (() => void) | undefined
-
-            try {
-              const backendTask = await createBackendTask({
-                sessionId: currentSession.id,
-                taskType: 'upload',
-                localPath: fullPath,
-                remoteKey: task.key,
-                contentType: getContentTypeFromExtension(task.name),
-                totalSize: 0,
-              })
-              backendTaskId = backendTask.id
-              activeTaskId = backendTask.id
-
-            const pendingInterruption = getTaskInterruption(task.id)
-            if (pendingInterruption) {
-              activeTaskInterruptions.set(backendTask.id, pendingInterruption)
-              activeTaskInterruptions.delete(task.id)
-              await invoke(pendingInterruption === 'paused' ? 'pause_task' : 'cancel_task', { taskId: backendTask.id })
-              set(state => ({ uploads: pendingInterruption === 'cancelled'
-                ? state.uploads.filter(upload => upload.id !== task.id)
-                : state.uploads.map(upload => upload.id === task.id ? { ...upload, id: backendTask.id, status: 'paused' } : upload) }))
-              return
-            }
-
-              set(state => ({
-                uploads: state.uploads.map(u => u.id === task.id ? {
-                  ...u,
-                  id: backendTask.id,
-                  status: 'uploading',
-                  startedAt: Date.now(),
-                  updatedAt: Date.now(),
-                } : u),
-              }))
-
-              await invoke('update_task_status', {
-                taskId: backendTask.id,
-                status: 'in_progress',
-                errorMessage: null,
-              })
-
-              // Listen to upload progress for this task
-              unlistenProgress = await listen('upload_progress', (e: { payload: UploadProgressEvent }) => {
-                const p = e.payload
-                if (!p || p.task_id !== backendTask.id) return
-                const uploaded = Number(p.uploaded || 0)
-                const total = Number(p.total || 0)
-                const progress = total > 0 ? Math.floor((uploaded / total) * 100) : (uploaded > 0 ? 100 : 0)
-                set(state => ({
-                  uploads: state.uploads.map(u => u.id === backendTask.id ? {
-                    ...u,
-                    loaded: uploaded,
-                    size: total || u.size,
-                    progress,
-                    updatedAt: Date.now(),
-                  } : u),
-                }))
-              })
-
-              await invoke('upload_object_with_progress', {
-                window: null,
-                sessionId: currentSession.id,
-                key: task.key,
-                filePath: fullPath,
-                contentType: getContentTypeFromExtension(task.name),
-                taskId: backendTask.id,
-              })
-              set(state => ({
-                uploads: state.uploads.map(u => u.id === backendTask.id ? {
-                  ...u,
-                  progress: 100,
-                  loaded: u.size,
-                  speedBps: 0,
-                  status: 'completed',
-                } : u),
-              }))
-              await invoke('update_task_status', {
-                taskId: backendTask.id,
-                status: 'completed',
-                errorMessage: null,
-              })
-
-              // Add the uploaded file to the list if it's in the currently viewed folder
-              const uploadedFolder = getFolderFromKey(task.key)
-              const currentFolder = normalizePath(get().currentPath)
-              if (get().currentSession?.id === currentSession.id && uploadedFolder === currentFolder) {
-                // Get the updated task with final size from state
-                const updatedTask = get().uploads.find(u => u.id === backendTask.id)
-                const newFile: FileItem = {
-                  key: task.key,
-                  name: task.name,
-                  size: updatedTask?.size || 0,
-                  lastModified: new Date(),
-                  type: 'file',
-                }
-                get().addFileToList(newFile)
-              }
-            } catch (err) {
-              if (getTaskInterruption(activeTaskId) || isUserInterruptedError(err)) return
-              await logError(err, 'Backend upload failed')
-              if (backendTaskId) {
-                try {
-                  await invoke('update_task_status', {
-                    taskId: backendTaskId,
-                    status: 'failed',
-                    errorMessage: err instanceof Error ? err.message : String(err),
-                  })
-                } catch (error) {
-                  await logger.warn('Failed to update backend task status', 'app-store', { error: error instanceof Error ? error.message : String(error) })
-                }
-              }
-              set(state => ({ uploads: state.uploads.map(u => u.id === activeTaskId ? { ...u, status: 'error', error: String(err) } : u) }))
-            } finally {
-              if (unlistenProgress) {
-                try {
-                  unlistenProgress()
-                } catch (err) {
-                  await logError(err, 'Failed to unlisten upload_progress')
-                }
-              }
-            }
-          }))
-          return
-        }
-
-        // Non-R2 path: still allow front-end progress (CORS must be configured on server)
-        const fs = await getFsModule()
-        if (!fs) {
-          // fallback to backend without progress
-          for (const fullPath of paths) {
-            const name = fullPath.split(/\\|\//).pop() || 'file'
-            const key = `${folder}${name}`
-            try { await get().uploadFile(key, fullPath) } catch (e) { await logError(e, 'Fallback upload failed') }
-          }
-          return
-        }
-        const files: File[] = []
-        for (const fullPath of paths) {
-          try {
-            const data = await fs.readFile(fullPath)
-            const name = fullPath.split(/\\|\//).pop() || 'file'
-            const file = new File([new Uint8Array(data)], name, { type: 'application/octet-stream' })
-            files.push(file)
-          } catch (e) { await logError(e, 'Failed to read local file') }
-        }
-        if (files.length > 0) {
-          await get().enqueueUploads(files, targetPath)
-        }
+        const newTasks: UploadTask[] = paths.map(fullPath => {
+          const name = fullPath.split(/[\\/]/).pop() || 'file'
+          return { id: `local-${crypto.randomUUID()}`, name, key: `${folder}${name}`, type: 'upload', size: 0, loaded: 0, progress: 0, speedBps: 0, status: 'pending', startedAt: Date.now() }
+        })
+        set(state => ({ uploads: [...state.uploads, ...newTasks] }))
+        await Promise.all(newTasks.map((task, index) => runUpload(() => startNativeTask(task, currentSession.id, paths[index], getContentTypeFromExtension(task.name)))))
       },
 
       // Clipboard operations
@@ -2382,7 +2113,7 @@ export const useAppStore = create<AppState & AppActions>()(
       },
 
       pasteFiles: async (targetPath: string) => {
-        const { clipboard, currentSession, currentPath } = get()
+        const { clipboard, currentSession } = get()
         if (!clipboard.files.length || !clipboard.operation || !currentSession) {
           await logger.warn('Cannot paste: no files in clipboard or no active session')
           return
@@ -2391,7 +2122,7 @@ export const useAppStore = create<AppState & AppActions>()(
         set({ isLoading: true, error: null })
 
         try {
-          const normalizedTarget = normalizePath(targetPath || currentPath || '')
+          const normalizedTarget = normalizePath(targetPath)
           const movedEntries: Array<{ sourceKey: string; destKey: string }> = []
           const copiedKeys: string[] = []
           const copyEntries: Array<{ sourceKey: string; destKey: string }> = []
@@ -2430,6 +2161,7 @@ export const useAppStore = create<AppState & AppActions>()(
           }
 
           for (const file of clipboard.files) {
+            if (get().currentSession?.id !== currentSession.id) throw new Error('The connection changed. Remaining operations were stopped.')
             // Extract filename from the key
             const fileName = file.name
             const newKey = joinObjectKey(normalizedTarget, fileName)
@@ -2507,7 +2239,7 @@ export const useAppStore = create<AppState & AppActions>()(
             }
           }
 
-          if (clipboard.operation === 'cut' && movedEntries.length > 0) {
+          if (get().currentSession?.id === currentSession.id && clipboard.operation === 'cut' && movedEntries.length > 0) {
             get().pushOperation({
               type: 'move',
               description: `Move ${movedEntries.length} object(s)`,
@@ -2517,7 +2249,7 @@ export const useAppStore = create<AppState & AppActions>()(
             })
           }
 
-          if (clipboard.operation === 'copy' && copiedKeys.length > 0) {
+          if (get().currentSession?.id === currentSession.id && clipboard.operation === 'copy' && copiedKeys.length > 0) {
             get().pushOperation({
               type: 'copy',
               description: `Copy ${copiedKeys.length} object(s)`,
@@ -2528,7 +2260,7 @@ export const useAppStore = create<AppState & AppActions>()(
           }
 
           // Clear clipboard after cut operation
-          if (clipboard.operation === 'cut') {
+          if (clipboard.operation === 'cut' && get().clipboard === clipboard) {
             set({
               clipboard: {
                 files: [],
@@ -2540,13 +2272,14 @@ export const useAppStore = create<AppState & AppActions>()(
           }
 
           // Reload files to show the changes
-          await get().loadFiles(currentPath)
-          set({ isLoading: false })
+          if (get().currentSession?.id === currentSession.id) {
+            await get().loadFiles(get().currentPath)
+          }
 
           await logger.info(`Successfully pasted ${clipboard.files.length} files`)
         } catch (error) {
           await logError(error, 'Failed to paste files')
-          set({ error: `Failed to paste files: ${error}`, isLoading: false })
+          if (get().currentSession?.id === currentSession.id) set({ error: `Failed to paste files: ${error}`, isLoading: false })
           throw error
         }
       },
@@ -2621,7 +2354,8 @@ export const useAppStore = create<AppState & AppActions>()(
 
       undo: async () => {
         const { operationHistory, currentSession } = get()
-        if (operationHistory.past.length === 0 || !currentSession) return
+        if (historyOperationRunning || operationHistory.past.length === 0 || !currentSession) return
+        historyOperationRunning = true
 
         const operation = operationHistory.past[operationHistory.past.length - 1]
         const newPast = operationHistory.past.slice(0, -1)
@@ -2670,10 +2404,10 @@ export const useAppStore = create<AppState & AppActions>()(
 
             case 'create_folder':
               if (operation.data.createFolder) {
-                // Undo create folder by deleting it
-                await invoke('delete_folder', {
+                // Only remove what create_folder wrote. Later uploads must survive undo.
+                await invoke('delete_object', {
                   sessionId: currentSession.id,
-                  prefix: operation.data.createFolder.folderKey,
+                  key: `${ensureFolderPrefix(operation.data.createFolder.folderKey)}.folder`,
                 })
                 await get().loadFiles(get().currentPath)
               }
@@ -2685,7 +2419,8 @@ export const useAppStore = create<AppState & AppActions>()(
               return // Don't move to future
           }
 
-          // Move operation to future for redo
+          // History may have changed while a remote operation was running.
+          if (get().currentSession?.id !== currentSession.id || get().operationHistory !== operationHistory) return
           set({
             operationHistory: {
               past: newPast,
@@ -2695,12 +2430,15 @@ export const useAppStore = create<AppState & AppActions>()(
         } catch (error) {
           await logError(error, 'Failed to undo operation', 'undo')
           throw error
+        } finally {
+          historyOperationRunning = false
         }
       },
 
       redo: async () => {
         const { operationHistory, currentSession } = get()
-        if (operationHistory.future.length === 0 || !currentSession) return
+        if (historyOperationRunning || operationHistory.future.length === 0 || !currentSession) return
+        historyOperationRunning = true
 
         const operation = operationHistory.future[0]
         const newFuture = operationHistory.future.slice(1)
@@ -2763,7 +2501,7 @@ export const useAppStore = create<AppState & AppActions>()(
               return
           }
 
-          // Move operation back to past
+          if (get().currentSession?.id !== currentSession.id || get().operationHistory !== operationHistory) return
           set({
             operationHistory: {
               past: [...operationHistory.past, operation],
@@ -2773,12 +2511,22 @@ export const useAppStore = create<AppState & AppActions>()(
         } catch (error) {
           await logError(error, 'Failed to redo operation', 'redo')
           throw error
+        } finally {
+          historyOperationRunning = false
         }
       },
     }),
     {
       name: 'r2browser-storage',
-      storage: sharedPreferencesStorage(),
+      merge: (saved, current) => {
+        const restored = restorePreferences(saved, { viewMode: 'list', sortBy: 'name', sortOrder: 'asc' })
+        return { ...current,
+          viewMode: restored.viewMode === 'grid' ? 'grid' : 'list',
+          sortBy: restored.sortBy === 'size' || restored.sortBy === 'modified' ? restored.sortBy : 'name',
+          sortOrder: restored.sortOrder === 'desc' ? 'desc' : 'asc',
+        }
+      },
+      storage: sharedPreferencesStorage({ viewMode: 'list' as 'list' | 'grid', sortBy: 'name' as 'name' | 'size' | 'modified', sortOrder: 'asc' as 'asc' | 'desc' }),
       partialize: (state) => ({
         // Only persist UI preferences, not sensitive session data
         viewMode: state.viewMode,

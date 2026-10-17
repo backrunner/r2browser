@@ -41,17 +41,19 @@ export interface SessionSummary {
 export interface S3Object {
   key: string
   size: number
-  lastModified: string
+  last_modified: string
   etag: string
-  storageClass?: string
-  contentType?: string
+  storage_class?: string
+  content_type?: string
+  metadata?: Record<string, string>
 }
 
 export interface S3ListResult {
   objects: S3Object[]
-  commonPrefixes: string[]
-  nextContinuationToken?: string
-  isTruncated: boolean
+  common_prefixes: string[]
+  continuation_token?: string
+  is_truncated: boolean
+  prefix?: string
 }
 
 export interface FileItem {
@@ -133,7 +135,7 @@ export interface BackendTask {
   id: string
   session_id: string
   task_type: UploadTaskType | DownloadTaskType
-  status: 'pending' | 'in_progress' | 'completed' | 'failed'
+  status: 'Pending' | 'InProgress' | 'Paused' | 'Completed' | 'Failed' | 'Cancelled'
   progress: number
   error?: string
   error_message?: string

@@ -11,7 +11,7 @@ export function getPreviewType(file: FileItem): FilePreview['type'] {
     if (ext && ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'].includes(ext)) {
       return 'image'
     }
-    if (ext && ['mp4', 'webm', 'ogg', 'avi', 'mov'].includes(ext)) {
+    if (ext && ['mp4', 'webm', 'ogv', 'avi', 'mov'].includes(ext)) {
       return 'video'
     }
     if (ext && ['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a'].includes(ext)) {
@@ -91,23 +91,7 @@ export function getLanguageFromExtension(filename: string): string {
   return languageMap[ext || ''] || 'text'
 }
 
-/**
- * Format file size to human-readable string
- */
-export function formatFileSize(bytes?: number): string {
-  if (!bytes) return 'Unknown size'
-
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let size = bytes
-  let unitIndex = 0
-
-  while (size >= 1024 && unitIndex < units.length - 1) {
-    size /= 1024
-    unitIndex++
-  }
-
-  return `${size.toFixed(1)} ${units[unitIndex]}`
-}
+export { formatFileSize } from './file'
 
 /**
  * Check if text content is binary
@@ -142,7 +126,30 @@ export function isFileSizePreviewable(file: FileItem): boolean {
   const previewType = getPreviewType(file)
   const sizeLimit = getPreviewSizeLimit(previewType)
 
-  if (!file.size || sizeLimit === 0) return false
+  if (file.size === undefined || file.size < 0 || sizeLimit === 0) return false
 
   return file.size <= sizeLimit
+}
+
+/** Bound actual fetched bytes as remote metadata can change after listing. */
+export async function readPreviewText(response: Response, limit = 5 * 1024 * 1024): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const decoder = new TextDecoder()
+  const chunks: string[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel()
+        throw new Error('File is too large to preview')
+      }
+      chunks.push(decoder.decode(value, { stream: true }))
+    }
+    chunks.push(decoder.decode())
+    return chunks.join('')
+  } finally { reader.releaseLock() }
 }

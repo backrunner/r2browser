@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { invoke } from '@tauri-apps/api/core'
 import { logError } from '@/lib/logger'
-import { sharedPreferencesStorage } from '@/lib/shared-preferences-storage'
+import { restorePreferences, sharedPreferencesStorage } from '@/lib/shared-preferences-storage'
 
 interface PreferencesState {
   updateChannel: 'stable' | 'beta'
@@ -114,11 +114,11 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
       },
 
       setMaxConcurrentUploads: (max: number) => {
-        set({ maxConcurrentUploads: Math.max(1, Math.min(10, max)) })
+        set({ maxConcurrentUploads: Number.isFinite(max) ? Math.max(1, Math.min(10, Math.floor(max))) : 3 })
       },
 
       setMaxConcurrentDownloads: (max: number) => {
-        set({ maxConcurrentDownloads: Math.max(1, Math.min(10, max)) })
+        set({ maxConcurrentDownloads: Number.isFinite(max) ? Math.max(1, Math.min(10, Math.floor(max))) : 3 })
       },
 
       resetToDefaults: () => {
@@ -127,7 +127,16 @@ export const usePreferencesStore = create<PreferencesState & PreferencesActions>
     }),
     {
       name: 'r2browser-preferences',
-      storage: sharedPreferencesStorage(),
+      storage: sharedPreferencesStorage(defaultPreferences),
+      merge: (saved, current) => {
+        const restored = restorePreferences(saved, defaultPreferences)
+        if (!['stable', 'beta'].includes(restored.updateChannel)) restored.updateChannel = defaultPreferences.updateChannel
+        if (!['list', 'grid'].includes(restored.defaultViewMode)) restored.defaultViewMode = defaultPreferences.defaultViewMode
+        if (!['welcome', 'last-session'].includes(restored.startupBehavior)) restored.startupBehavior = defaultPreferences.startupBehavior
+        restored.maxConcurrentUploads = Math.max(1, Math.min(10, Math.floor(restored.maxConcurrentUploads)))
+        restored.maxConcurrentDownloads = Math.max(1, Math.min(10, Math.floor(restored.maxConcurrentDownloads)))
+        return { ...current, ...restored }
+      },
       partialize: (state) => ({
         updateChannel: state.updateChannel,
         downloadFolder: state.downloadFolder,

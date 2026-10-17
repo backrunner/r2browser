@@ -41,8 +41,8 @@ export interface UpdateStatus {
 const UPDATE_DOWNLOAD_EVENT = 'app-update://download'
 
 export function useUpdater() {
-  const { appInfo } = useAppStore()
-  const { updateChannel } = usePreferencesStore()
+  const appInfo = useAppStore(state => state.appInfo)
+  const updateChannel = usePreferencesStore(state => state.updateChannel)
   const operation = useRef<'check' | 'install' | null>(null)
   const installed = useRef(false)
   const checkGeneration = useRef(0)

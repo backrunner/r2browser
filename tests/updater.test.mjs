@@ -11,7 +11,7 @@ const update = (channel = 'stable') => ({ channel, currentVersion: '1.0.0', vers
 function harness(invoke) {
   let channel = 'stable', index = 0, effects = [], result
   const slots = [], cleanups = []
-  const preferences = Object.assign(() => ({ updateChannel: channel }), { getState: () => ({ updateChannel: channel }) })
+  const preferences = Object.assign(selector => selector({ updateChannel: channel }), { getState: () => ({ updateChannel: channel }) })
   const react = {
     useState(initial) {
       const slot = index++
@@ -34,7 +34,7 @@ function harness(invoke) {
     '@tauri-apps/api/core': { invoke },
     '@tauri-apps/api/webviewWindow': { getCurrentWebviewWindow: () => ({ label: 'main', listen: async () => () => {} }) },
     '../lib/logger': { logger },
-    '../stores/app-store': { useAppStore: () => ({ appInfo: { version: '1.0.0' } }) },
+    '../stores/app-store': { useAppStore: selector => selector({ appInfo: { version: '1.0.0' } }) },
     '../stores/preferences-store': { usePreferencesStore: preferences },
   }
   const source = readFileSync(new URL('../src/hooks/use-updater.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.DEV', 'true')
