@@ -61,20 +61,17 @@ impl SecureStorage {
     #[cfg(test)]
     pub(crate) fn for_test(storage_path: PathBuf) -> AnyResult<Self> {
         use pkcs8::DecodePrivateKey;
-        use rsa::{RsaPrivateKey, RsaPublicKey};
+        use rsa::{PrivateKey, PublicKey};
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../security/fixtures/legacy-encrypted-data.json"
         ))?;
         let pem = fixture["private_key_pem"]
             .as_str()
             .context("Missing fixture PEM")?;
-        let private_key = RsaPrivateKey::from_pkcs8_pem(pem)?;
+        let private_key = PrivateKey::from_pkcs8_pem(pem)?;
         Ok(Self {
             storage_path,
-            encryption_service: EncryptionService::new(
-                RsaPublicKey::from(&private_key),
-                private_key,
-            ),
+            encryption_service: EncryptionService::new(PublicKey::from(&private_key), private_key),
             generation: STORAGE_GENERATION.load(Ordering::SeqCst),
         })
     }

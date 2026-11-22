@@ -5,7 +5,7 @@ use aes_gcm::{
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rand::rngs::SysRng;
-use rsa::{rand_core::UnwrapErr, Pkcs1v15Encrypt, RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 /// Encrypted data structure containing both the encrypted content and metadata
@@ -19,13 +19,13 @@ pub struct EncryptedData {
 /// Encryption service for handling RSA + AES hybrid encryption
 #[derive(Clone)]
 pub struct EncryptionService {
-    public_key: RsaPublicKey,
-    private_key: RsaPrivateKey,
+    public_key: PublicKey,
+    private_key: PrivateKey,
 }
 
 impl EncryptionService {
     /// Create a new encryption service with the provided RSA key pair
-    pub fn new(public_key: RsaPublicKey, private_key: RsaPrivateKey) -> Self {
+    pub fn new(public_key: PublicKey, private_key: PrivateKey) -> Self {
         Self {
             public_key,
             private_key,
@@ -50,10 +50,9 @@ impl EncryptionService {
             .map_err(|e| anyhow::anyhow!("Failed to encrypt data with AES: {}", e))?;
 
         // Encrypt AES key with RSA
-        let mut rng = UnwrapErr(SysRng);
         let encrypted_key = self
             .public_key
-            .encrypt(&mut rng, Pkcs1v15Encrypt, &aes_key)
+            .pkcs1v15_encrypt_with_rng(&mut SysRng, &aes_key)
             .context("Failed to encrypt AES key with RSA")?;
 
         Ok(EncryptedData {
@@ -76,10 +75,10 @@ impl EncryptionService {
             .decode(&encrypted_data.ciphertext)
             .context("Failed to decode ciphertext")?;
 
-        // Decrypt AES key with RSA
+        // Preserve the stored key format. AES-GCM authenticates the decrypted record.
         let aes_key = self
             .private_key
-            .decrypt(Pkcs1v15Encrypt, &encrypted_key)
+            .pkcs1v15_decrypt(&encrypted_key)
             .context("Failed to decrypt AES key with RSA")?;
 
         // Create AES cipher
@@ -132,8 +131,8 @@ mod tests {
         // than only checking that the current encrypt/decrypt methods agree.
         let fixture: LegacyFixture =
             serde_json::from_str(include_str!("fixtures/legacy-encrypted-data.json"))?;
-        let private_key = RsaPrivateKey::from_pkcs8_pem(&fixture.private_key_pem)?;
-        let public_key = RsaPublicKey::from(&private_key);
+        let private_key = PrivateKey::from_pkcs8_pem(&fixture.private_key_pem)?;
+        let public_key = PublicKey::from(&private_key);
         Ok((EncryptionService::new(public_key, private_key), fixture))
     }
 
