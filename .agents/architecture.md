@@ -194,7 +194,7 @@ FileContextMenu / toolbar
 - `pnpm run build`: TypeScript check + Vite frontend build。
 - `pnpm tauri build`: Tauri release build。
 - `.github/workflows/build.yml`: push/PR CI。
-- `.github/workflows/release.yml`: tag-driven release。
+- `.github/workflows/release.yml`: 标签触发公开发布，手动运行可从固定分支 commit 生成签名安装包草稿。
 - `scripts/release.mjs`: 四份版本同步（含 Cargo.lock）、dry-run、checks、commit、tag、atomic push。
 - `scripts/release-utils.mjs` / `validate-release.mjs`: stable/beta SemVer 与版本、清单验证。
 - `scripts/prepare-release-artifacts.mjs`: 从每个平台的实际安装包与签名生成清单，按 target 命名防止架构覆盖。
