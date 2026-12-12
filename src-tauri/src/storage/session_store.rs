@@ -67,7 +67,14 @@ impl SessionStore {
             .update::<SessionData, _, _>(session_id, |existing| {
                 let now = Utc::now();
                 let session_data = if let Some(existing) = existing {
+                    let previous_generated_name = self.generate_session_name(&existing.config);
+                    let updated_name = if existing.name == previous_generated_name {
+                        generated_name.clone()
+                    } else {
+                        existing.name
+                    };
                     SessionData {
+                        name: updated_name,
                         last_accessed: now,
                         access_count: existing.access_count + 1,
                         config,
@@ -263,5 +270,85 @@ impl SessionStore {
             last_accessed: session.last_accessed,
             access_count: session.access_count,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_store() -> (SessionStore, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("r2browser-session-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+        let storage_path = dir.join("encrypted_storage.json");
+        let secure_storage =
+            SecureStorage::for_test(storage_path).expect("initialize test secure storage");
+        (SessionStore { secure_storage }, dir)
+    }
+
+    fn r2_config(bucket: &str) -> StorageConfig {
+        StorageConfig::R2 {
+            account_id: "acct-123".to_string(),
+            access_key_id: "key-id".to_string(),
+            secret_access_key: "secret-key".to_string(),
+            bucket_name: bucket.to_string(),
+        }
+    }
+
+    #[test]
+    fn save_session_updates_auto_generated_name_and_preserves_custom_name() {
+        let (store, dir) = temp_store();
+        let session_id = "session_edit_test";
+
+        store
+            .save_session(session_id, r2_config("bucket-a"))
+            .expect("create session");
+        assert_eq!(
+            store.get_session_data(session_id).unwrap().name,
+            "R2: acct-123/bucket-a"
+        );
+
+        // Editing bucket updates auto-generated name
+        store
+            .save_session(session_id, r2_config("bucket-b"))
+            .expect("update bucket");
+        assert_eq!(
+            store.get_session_data(session_id).unwrap().name,
+            "R2: acct-123/bucket-b"
+        );
+
+        // Switching to S3 updates auto-generated name
+        store
+            .save_session(
+                session_id,
+                StorageConfig::S3 {
+                    endpoint: "https://s3.example.com".to_string(),
+                    region: "us-east-1".to_string(),
+                    access_key_id: "key-id".to_string(),
+                    secret_access_key: "secret-key".to_string(),
+                    bucket_name: "bucket-c".to_string(),
+                    force_path_style: Some(false),
+                },
+            )
+            .expect("switch to s3");
+        assert_eq!(
+            store.get_session_data(session_id).unwrap().name,
+            "S3: s3.example.com/bucket-c"
+        );
+
+        // Custom names set by metadata update are preserved across config edits
+        store
+            .update_session_metadata(session_id, Some("Production Assets".to_string()), None, None)
+            .expect("set custom name");
+        store
+            .save_session(session_id, r2_config("bucket-d"))
+            .expect("update config with custom name");
+        assert_eq!(
+            store.get_session_data(session_id).unwrap().name,
+            "Production Assets"
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

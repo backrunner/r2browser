@@ -1202,15 +1202,30 @@ impl AwsS3Client {
             return Err(StorageError::OperationFailed("Destination already exists. Rename the local file or use the upload dialog to resolve the conflict.".into()));
         }
 
-        // Helper to emit progress
-        let emit_progress = |uploaded: u64| {
-            let _ = window.emit_to(window.label(),
+        // Helper to emit progress with speed
+        let mut last_uploaded: u64 = 0;
+        let mut last_time = std::time::Instant::now();
+        let mut emit_progress = |uploaded: u64| {
+            let now = std::time::Instant::now();
+            let elapsed = now.duration_since(last_time).as_secs_f64();
+            let bytes_delta = uploaded.saturating_sub(last_uploaded);
+            let speed_bps = if elapsed > 0.0 {
+                (bytes_delta as f64 / elapsed) as u64
+            } else {
+                0
+            };
+            last_uploaded = uploaded;
+            last_time = now;
+
+            let _ = window.emit_to(
+                window.label(),
                 "upload_progress",
                 serde_json::json!({
                     "task_id": task_id,
                     "uploaded": uploaded,
                     "total": total,
-                    "progress": if total > 0 { (uploaded as f64) * 100.0 / (total as f64) } else { 0.0 }
+                    "progress": if total > 0 { (uploaded as f64) * 100.0 / (total as f64) } else { 0.0 },
+                    "speed_bps": speed_bps
                 }),
             );
         };
@@ -1609,14 +1624,29 @@ impl AwsS3Client {
             ));
         }
 
-        let emit_progress = |uploaded: u64| {
-            let _ = window.emit_to(window.label(),
+        let mut last_uploaded = uploaded_so_far;
+        let mut last_time = std::time::Instant::now();
+        let mut emit_progress = |uploaded: u64| {
+            let now = std::time::Instant::now();
+            let elapsed = now.duration_since(last_time).as_secs_f64();
+            let bytes_delta = uploaded.saturating_sub(last_uploaded);
+            let speed_bps = if elapsed > 0.0 {
+                (bytes_delta as f64 / elapsed) as u64
+            } else {
+                0
+            };
+            last_uploaded = uploaded;
+            last_time = now;
+
+            let _ = window.emit_to(
+                window.label(),
                 "upload_progress",
                 serde_json::json!({
                     "task_id": task_id,
                     "uploaded": uploaded,
                     "total": total,
-                    "progress": if total > 0 { (uploaded as f64) * 100.0 / (total as f64) } else { 0.0 }
+                    "progress": if total > 0 { (uploaded as f64) * 100.0 / (total as f64) } else { 0.0 },
+                    "speed_bps": speed_bps
                 }),
             );
         };
