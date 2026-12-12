@@ -22,8 +22,8 @@ Updates are downloaded from the repository's GitHub Releases and verified with t
 
 Updater plugin commands are not exposed directly to webviews. Rust application commands mediate update operations, validate version/channel, and block installation while transfers are active in any window. The app has broad home-directory filesystem access for user-selected uploads/downloads. Content Security Policy is not yet enabled; hardening this boundary and testing all preview types remains a pre-stable task.
 
-## Dependency review (2026-11-22)
+## Dependency review (2026-12-12)
 
-The npm production audit found no known vulnerabilities. The Rust audit found no vulnerabilities after updating the TLS trust stores and verifier, URL parser, RSA and AWS SigV4a cryptography, and Windows updater. RSA 0.10.0 resolves [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html). The Windows updater now uses `zip` 9.8.1, which includes the fixes for the previous `zip` 4.6.1 findings. The legacy encrypted configuration format remains covered by a regression fixture.
+The npm production audit (`pnpm audit --prod`) found no known vulnerabilities after updating `react-router-dom` to 7.18.7 and upgrading frontend packages to their latest compatible versions (TypeScript remains on 6.0.3). The Rust audit (`cargo audit`) found no vulnerabilities and no yanked crates after updating Tauri to 2.13.0, AWS SDK to 1.165.0, Tokio to 1.54.1, and transitive TLS/GTK/updater crates (`zip` 9.9.0, `glib` 0.22.11). The previous `glib::VariantStrIter` ([RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html)), `pin-utils`, and `proc-macro-error` warnings are resolved. The legacy encrypted configuration format remains covered by a regression fixture.
 
-Four warnings remain open: the Tauri Linux dependency tree retains [RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html) for `glib::VariantStrIter`, and `chrono`, `pin-utils`, and `proc-macro-error` have maintenance advisories. Run `cargo audit` and `pnpm audit --prod` again before publishing.
+One maintenance warning remains open: `chrono` 0.4.46 ([RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html), unmaintained). Run `cargo audit` and `pnpm audit --prod` again before publishing.
