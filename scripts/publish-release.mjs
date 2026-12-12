@@ -9,7 +9,10 @@ import { compareVersions, releaseMetadata, validateManifest, walk } from './rele
 const directory = process.argv[2] ?? 'release-artifacts'
 const { tag, version, channel } = releaseMetadata(process.env.RELEASE_TAG)
 const repository = process.env.GITHUB_REPOSITORY
+const draftOnly = process.env.RELEASE_DRAFT_ONLY === 'true'
+const releaseSha = process.env.RELEASE_SHA
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? '')) throw new Error('Invalid GITHUB_REPOSITORY')
+if (draftOnly && !/^[\da-f]{40}$/.test(releaseSha ?? '')) throw new Error('Draft packaging requires an exact release commit SHA.')
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
 const api = (...args) => JSON.parse(gh('api', ...args))
 const endpoint = `repos/${repository}/releases`
@@ -54,7 +57,7 @@ writeFileSync(checksumFile, checksums)
 // All release jobs use the same workflow concurrency group. Never move a
 // channel backwards, including when an older tag is manually rebuilt.
 const existing = releases()
-const channels = channel === 'stable' ? ['stable', 'beta'] : ['beta']
+const channels = draftOnly ? [] : channel === 'stable' ? ['stable', 'beta'] : ['beta']
 const pointers = channels.map(name => {
   const release = existing.find(item => item.tag_name === `updater-${name}`)
   const previous = release ? readRemoteManifest(release) : null
@@ -64,14 +67,18 @@ const stable = existing.filter(item => !item.draft && /^v\d+\.\d+\.\d+$/.test(it
 const makeLatest = channel === 'stable' && stable.every(item => compareVersions(version, item.tag_name.slice(1)) >= 0)
 let release = existing.find(item => item.tag_name === tag)
 if (release && !release.draft) {
+  if (draftOnly) throw new Error(`${tag} is already published; a draft cannot replace it.`)
   const remote = readRemoteManifest(release)
   if (JSON.stringify(remote) !== JSON.stringify(manifest)) throw new Error(`${tag} is already published with different metadata; immutable releases cannot be overwritten.`)
   console.log(`${tag} is already published; retrying channel publication only.`)
 } else {
   if (!release) {
-    gh('release', 'create', tag, '--repo', repository, '--draft', '--verify-tag', '--title', `R2 Browser ${tag}`, '--generate-notes')
-    release = releases().find(item => item.tag_name === tag)
-    if (!release) throw new Error('Draft release was not found; retry the publish job.')
+    if (!draftOnly) gh('api', `repos/${repository}/git/ref/tags/${tag}`, '--silent')
+    const target = draftOnly ? ['-f', `target_commitish=${releaseSha}`] : []
+    release = api('-X', 'POST', endpoint, '-f', `tag_name=${tag}`, '-f', `name=R2 Browser ${tag}`, '-F', 'draft=true', '-F', 'generate_release_notes=true', ...target)
+  }
+  if (draftOnly && release.target_commitish !== releaseSha) {
+    gh('api', '-X', 'PATCH', `${endpoint}/${release.id}`, '-f', `target_commitish=${releaseSha}`)
   }
   // Remove stale draft assets left by an earlier failed build.
   const desired = new Set([...byName.keys(), 'SHA256SUMS'])
@@ -83,13 +90,17 @@ if (release && !release.draft) {
     const bytes = readFileSync(file)
     if (!asset || asset.size !== bytes.length || (asset.digest && asset.digest !== `sha256:${createHash('sha256').update(bytes).digest('hex')}`)) throw new Error(`Uploaded asset verification failed: ${basename(file)}`)
   }
+  if (draftOnly) {
+    console.log(`Uploaded verified installers to the ${tag} draft.`)
+    process.exit(0)
+  }
   gh('api', '-X', 'PATCH', `${endpoint}/${release.id}`, '-F', 'draft=false', '-F', `prerelease=${channel === 'beta'}`, '-f', `make_latest=${makeLatest}`)
 }
 for (const pointer of pointers) {
   if (!pointer.advance) { console.log(`Keeping newer/equal ${pointer.name} channel.`); continue }
   const pointerTag = `updater-${pointer.name}`
   if (!pointer.release) {
-    gh('release', 'create', pointerTag, manifestPath, '--repo', repository, '--target', process.env.RELEASE_SHA, '--prerelease', '--latest=false', '--title', `R2 Browser ${pointer.name} updates`, '--notes', 'Machine-managed update manifest. Download installers from versioned releases.')
+    gh('release', 'create', pointerTag, manifestPath, '--repo', repository, '--target', releaseSha, '--prerelease', '--latest=false', '--title', `R2 Browser ${pointer.name} updates`, '--notes', 'Machine-managed update manifest. Download installers from versioned releases.')
   } else {
     gh('release', 'upload', pointerTag, manifestPath, '--repo', repository, '--clobber')
     gh('api', '-X', 'PATCH', `${endpoint}/${pointer.release.id}`, '-F', 'prerelease=true', '-f', 'make_latest=false')

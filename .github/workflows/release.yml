@@ -6,9 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag (vX.Y.Z or vX.Y.Z-beta.N)
+        description: Release version tag (vX.Y.Z or vX.Y.Z-beta.N)
         required: true
         type: string
+      draft_only:
+        description: Build the selected ref and upload a Release draft without publishing
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -31,13 +35,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          ref: ${{ inputs.draft_only && github.sha || format('refs/tags/{0}', env.RELEASE_TAG) }}
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 24
       - name: Validate tag and all version files
         id: metadata
         run: node scripts/validate-release.mjs
+      - name: Ensure the draft version is untagged
+        if: inputs.draft_only
+        run: |
+          existing_tag=$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")
+          if [[ -n "$existing_tag" ]]; then
+            echo "::error::Draft packaging requires a version without a remote tag."
+            exit 1
+          fi
       - name: Resolve immutable build commit
         id: commit
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -204,9 +216,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y minisign
       - name: Validate complete platform manifest
         run: node scripts/merge-updater-manifest.mjs --input release-artifacts --output release-artifacts/latest.json
-      - name: Verify signatures, publish release, advance channels
+      - name: Verify signatures and upload release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_DRAFT_ONLY: ${{ inputs.draft_only && 'true' || 'false' }}
         run: node scripts/publish-release.mjs release-artifacts
 
   update-homebrew-tap:

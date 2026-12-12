@@ -73,6 +73,44 @@ test('build artifacts yield a complete signed manifest without architecture coll
   wrongURL.platforms['windows-x86_64'].url = 'https://github.com/attacker/repo/releases/download/v0.1.0/setup.exe'
   assert.throws(() => validateManifest(wrongURL, { repository: env.GITHUB_REPOSITORY }), /Invalid versioned asset URL/)
   assert.throws(() => validateManifest(manifest, { version: '99.0.0' }), /version/)
+
+  if (process.platform !== 'win32') {
+    const bin = join(dir, 'bin')
+    const state = join(dir, 'mock-release.json')
+    const sha = 'a'.repeat(40)
+    mkdirSync(bin)
+    cpSync(join(dir, 'latest.json'), join(output, 'latest.json'))
+    writeFileSync(join(bin, 'minisign'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    writeFileSync(join(bin, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const state = process.env.MOCK_RELEASE_STATE;
+const releases = 'repos/backrunner/r2browser/releases';
+if (args[0] === 'api' && args[1] === releases) {
+  console.log(JSON.stringify([fs.existsSync(state) ? [JSON.parse(fs.readFileSync(state)).release] : []]));
+} else if (args[0] === 'api' && args[1] === '-X' && args[2] === 'POST' && args[3] === releases && args.includes('draft=true') && args.includes('target_commitish=' + process.env.RELEASE_SHA)) {
+  const release = { id: 1, tag_name: process.env.RELEASE_TAG, draft: true, target_commitish: process.env.RELEASE_SHA };
+  fs.writeFileSync(state, JSON.stringify({ release, assets: [] }));
+  console.log(JSON.stringify(release));
+} else if (args[0] === 'api' && args[1] === releases + '/1/assets') {
+  console.log(JSON.stringify([JSON.parse(fs.readFileSync(state)).assets]));
+} else if (args[0] === 'release' && args[1] === 'upload' && args[2] === process.env.RELEASE_TAG) {
+  const current = JSON.parse(fs.readFileSync(state));
+  current.assets = args.slice(3, args.indexOf('--repo')).map(file => ({ name: require('node:path').basename(file), size: fs.statSync(file).size }));
+  fs.writeFileSync(state, JSON.stringify(current));
+} else {
+  throw new Error('Unexpected release operation: ' + args.join(' '));
+}
+`, { mode: 0o755 })
+    const draftEnv = { ...env, PATH: `${bin}:${env.PATH}`, RELEASE_DRAFT_ONLY: 'true', RELEASE_SHA: sha, MOCK_RELEASE_STATE: state }
+    execFileSync(process.execPath, ['scripts/publish-release.mjs', output], { cwd: root, env: draftEnv })
+    const { release, assets } = JSON.parse(readFileSync(state, 'utf8'))
+    assert.equal(release.target_commitish, sha)
+    assert.equal(release.draft, true)
+    assert.ok(assets.some(asset => asset.name === 'SHA256SUMS'))
+    rmSync(join(output, 'latest.json'))
+  }
+
   rmSync(join(output, `manifest-x86_64-unknown-linux-gnu.json`))
   const result = spawnSync(process.execPath, ['scripts/merge-updater-manifest.mjs', '--input', output, '--output', join(dir, 'bad.json')], { cwd: root, env })
   assert.notEqual(result.status, 0, 'a partial matrix must never publish')

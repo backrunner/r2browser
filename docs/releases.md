@@ -66,9 +66,15 @@ pnpm run release --channel beta --version 0.1.1-beta.1 --dry-run
 
 `--no-push` 仅创建本地 commit/tag；`--skip-checks` 仅跳过本地验证，CI 仍会检查。已暂存的无关改动不能混入发版。脚本拒绝重复、降低版本和不符合渠道的显式版本。
 
+## 签名安装包草稿
+
+公开发版前可以下载正式构建做原生验收。用 `--no-push` 准备四处版本一致的提交，只推送发布分支。到 Actions → Release 手动选择该分支，填写目标 `tag` 并启用 `draft_only`。远端该版本须尚无标签。
+
+该模式使用所选分支的确切 commit，执行和公开发布相同的四平台构建、签名、公证和校验，随后上传到 GitHub Release 草稿。草稿仅供有仓库写入权限的用户下载。自动更新渠道保持原有版本。完成验收后，按常规标签发布流程让 CI 公开版本并推进渠道。
+
 ## CI 与产物
 
-1. 只接受已有 `vX.Y.Z` 或 `vX.Y.Z-beta.N` 标签，校验四处版本与标签一致；手动重跑通过 Actions → Release → Run workflow 的 `tag` 输入。
+1. 公开发版只接受已有 `vX.Y.Z` 或 `vX.Y.Z-beta.N` 标签，校验四处版本与标签一致。手动重跑通过 Actions → Release → Run workflow 的 `tag` 输入。
 2. 固定标签解析到的 commit，构建 macOS arm64/x86-64、Windows x86-64 NSIS、Linux x86-64 AppImage/deb/rpm。Tauri 2 使用 `.exe` / `.exe.sig`，不启用生成 `.nsis.zip` 的 v1 兼容模式。
 3. 每个平台执行前端与 Rust 检查，生成签名更新产物；macOS 验证 codesign、Gatekeeper 和 stapled notarization，包括解压后的更新归档。
 4. 明确从安装包和 `.sig` 生成平台清单，不依赖 Tauri CLI 在 bundle 目录生成 `latest.json`。文件名包含版本和 target，避免两个 macOS 架构覆盖同名文件。

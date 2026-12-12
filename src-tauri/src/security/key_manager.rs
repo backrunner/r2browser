@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use dirs;
 use pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey, LineEnding};
 use rand::rngs::SysRng;
-use rsa::{rand_core::UnwrapErr, RsaPrivateKey, RsaPublicKey};
+use rsa::{rand_core::UnwrapErr, PrivateKey, PublicKey};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -416,27 +416,23 @@ impl KeyManager {
     }
 
     /// Generate a new RSA key pair (2048-bit)
-    pub fn generate_key_pair(&self) -> Result<(RsaPublicKey, RsaPrivateKey)> {
+    pub fn generate_key_pair(&self) -> Result<(PublicKey, PrivateKey)> {
         info!("Generating new RSA key pair...");
 
         let mut rng = UnwrapErr(SysRng);
         let bits = 2048;
 
         let private_key =
-            RsaPrivateKey::new(&mut rng, bits).context("Failed to generate RSA private key")?;
+            PrivateKey::new(&mut rng, bits).context("Failed to generate RSA private key")?;
 
-        let public_key = RsaPublicKey::from(&private_key);
+        let public_key = PublicKey::from(&private_key);
 
         debug!("RSA key pair generated successfully");
         Ok((public_key, private_key))
     }
 
     /// Save RSA key pair to disk in PEM format
-    pub fn save_key_pair(
-        &self,
-        public_key: &RsaPublicKey,
-        private_key: &RsaPrivateKey,
-    ) -> Result<()> {
+    pub fn save_key_pair(&self, public_key: &PublicKey, private_key: &PrivateKey) -> Result<()> {
         info!("Saving RSA key pair to disk...");
 
         // Save private key
@@ -471,7 +467,7 @@ impl KeyManager {
     }
 
     /// Load RSA key pair from disk
-    pub fn load_key_pair(&self) -> Result<(RsaPublicKey, RsaPrivateKey)> {
+    pub fn load_key_pair(&self) -> Result<(PublicKey, PrivateKey)> {
         debug!("Loading RSA key pair from disk...");
 
         // Check if both key files exist
@@ -491,7 +487,7 @@ impl KeyManager {
             )
         })?;
 
-        let private_key = RsaPrivateKey::from_pkcs8_pem(&private_key_pem)
+        let private_key = PrivateKey::from_pkcs8_pem(&private_key_pem)
             .context("Failed to decode private key from PEM")?;
 
         // Load public key
@@ -499,10 +495,10 @@ impl KeyManager {
             format!("Failed to read public key from {:?}", self.public_key_path)
         })?;
 
-        let public_key = RsaPublicKey::from_public_key_pem(&public_key_pem)
+        let public_key = PublicKey::from_public_key_pem(&public_key_pem)
             .context("Failed to decode public key from PEM")?;
 
-        if RsaPublicKey::from(&private_key) != public_key {
+        if PublicKey::from(&private_key) != public_key {
             bail!("Stored encryption keys do not match; existing data was preserved");
         }
         debug!("RSA key pair loaded successfully");
@@ -510,7 +506,7 @@ impl KeyManager {
     }
 
     /// Get or create RSA key pair (load from disk if exists, otherwise generate new)
-    pub fn get_or_create_key_pair(&self) -> Result<(RsaPublicKey, RsaPrivateKey)> {
+    pub fn get_or_create_key_pair(&self) -> Result<(PublicKey, PrivateKey)> {
         let _guard = KEY_PAIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         match self.load_key_pair() {
             Ok(key_pair) => {
