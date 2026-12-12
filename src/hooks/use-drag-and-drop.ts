@@ -19,7 +19,7 @@ export function useDragAndDrop({ onFilesMove, onFilesDrop }: UseDragAndDropOptio
     dragOverTarget: null,
   })
 
-  const dragCounter = useRef(0)
+  const dragCountersRef = useRef<Map<string, number>>(new Map())
   const draggedFilesRef = useRef<FileItem[]>([])
 
   const handleDragStart = (files: FileItem[]) => {
@@ -33,7 +33,7 @@ export function useDragAndDrop({ onFilesMove, onFilesDrop }: UseDragAndDropOptio
 
   const handleDragEnd = () => {
     draggedFilesRef.current = []
-    dragCounter.current = 0
+    dragCountersRef.current.clear()
     setDragState({
       isDragging: false,
       draggedFiles: [],
@@ -48,25 +48,28 @@ export function useDragAndDrop({ onFilesMove, onFilesDrop }: UseDragAndDropOptio
 
   const handleDragEnter = (e: React.DragEvent, targetPath: string) => {
     e.preventDefault()
-    dragCounter.current++
+    const nextCount = (dragCountersRef.current.get(targetPath) ?? 0) + 1
+    dragCountersRef.current.set(targetPath, nextCount)
 
-    if (dragCounter.current === 1) {
-      setDragState(prev => ({
-        ...prev,
-        dragOverTarget: targetPath,
-      }))
-    }
+    setDragState(prev => (
+      prev.dragOverTarget === targetPath
+        ? prev
+        : { ...prev, dragOverTarget: targetPath }
+    ))
   }
 
-  const handleDragLeave = (e: React.DragEvent) => {
+  const handleDragLeave = (e: React.DragEvent, targetPath: string) => {
     e.preventDefault()
-    dragCounter.current--
-
-    if (dragCounter.current === 0) {
-      setDragState(prev => ({
-        ...prev,
-        dragOverTarget: null,
-      }))
+    const nextCount = Math.max(0, (dragCountersRef.current.get(targetPath) ?? 0) - 1)
+    if (nextCount === 0) {
+      dragCountersRef.current.delete(targetPath)
+      setDragState(prev => (
+        prev.dragOverTarget === targetPath
+          ? { ...prev, dragOverTarget: null }
+          : prev
+      ))
+    } else {
+      dragCountersRef.current.set(targetPath, nextCount)
     }
   }
 
@@ -76,7 +79,7 @@ export function useDragAndDrop({ onFilesMove, onFilesDrop }: UseDragAndDropOptio
     }
 
     e.preventDefault()
-    dragCounter.current = 0
+    dragCountersRef.current.clear()
 
     // Handle file drops from external sources (file system)
     if (e.dataTransfer.files.length > 0) {
@@ -94,7 +97,7 @@ export function useDragAndDrop({ onFilesMove, onFilesDrop }: UseDragAndDropOptio
   const getDragProps = (targetPath: string) => ({
     onDragOver: handleDragOver,
     onDragEnter: (e: React.DragEvent) => handleDragEnter(e, targetPath),
-    onDragLeave: handleDragLeave,
+    onDragLeave: (e: React.DragEvent) => handleDragLeave(e, targetPath),
     onDrop: (e: React.DragEvent) => handleDrop(e, targetPath),
   })
 

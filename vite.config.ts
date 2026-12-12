@@ -48,7 +48,10 @@ export default defineConfig(() => ({
             return "vendor-pdf";
           }
 
-          if (id.includes("prismjs") || id.includes("react-zoom-pan-pinch")) {
+          if (
+            (id.includes("prismjs") && !id.includes("prismjs/components/")) ||
+            id.includes("react-zoom-pan-pinch")
+          ) {
             return "vendor-preview";
           }
 

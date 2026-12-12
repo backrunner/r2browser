@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Document, Page, pdfjs } from 'react-pdf'
 import { Icons } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,7 @@ interface PDFPreviewProps {
 }
 
 export function PDFPreview({ url }: PDFPreviewProps) {
+  const { t } = useTranslation()
   const [numPages, setNumPages] = useState<number>(0)
   const [pageNumber, setPageNumber] = useState<number>(1)
   const [scale, setScale] = useState<number>(1.0)
@@ -29,7 +31,7 @@ export function PDFPreview({ url }: PDFPreviewProps) {
   }
 
   const onDocumentLoadError = (error: Error) => {
-    setError(`Failed to load PDF: ${error.message}`)
+    setError(t('preview.pdfLoadFailed', { error: error.message }))
     setIsLoading(false)
   }
 
@@ -74,17 +76,16 @@ export function PDFPreview({ url }: PDFPreviewProps) {
           variant="ghost"
           onClick={goToPrevPage}
           disabled={pageNumber <= 1 || isLoading}
-          title="Previous Page"
+          title={t('preview.previousPage')}
+          aria-label={t('preview.previousPage')}
         >
           <Icons.chevronLeft className="h-4 w-4" />
         </Button>
 
         <span className="text-sm min-w-[100px] text-center">
-          {isLoading ? (
-            'Loading...'
-          ) : (
-            <>Page {pageNumber} / {numPages}</>
-          )}
+          {isLoading
+            ? t('common.loading')
+            : t('preview.pageIndicator', { current: pageNumber, total: numPages })}
         </span>
 
         <Button
@@ -92,7 +93,8 @@ export function PDFPreview({ url }: PDFPreviewProps) {
           variant="ghost"
           onClick={goToNextPage}
           disabled={pageNumber >= numPages || isLoading}
-          title="Next Page"
+          title={t('preview.nextPage')}
+          aria-label={t('preview.nextPage')}
         >
           <Icons.chevronRight className="h-4 w-4" />
         </Button>
@@ -105,7 +107,8 @@ export function PDFPreview({ url }: PDFPreviewProps) {
           variant="ghost"
           onClick={zoomOut}
           disabled={isLoading}
-          title="Zoom Out"
+          title={t('preview.zoomOut')}
+          aria-label={t('preview.zoomOut')}
         >
           <Icons.zoomOut className="h-4 w-4" />
         </Button>
@@ -119,7 +122,8 @@ export function PDFPreview({ url }: PDFPreviewProps) {
           variant="ghost"
           onClick={zoomIn}
           disabled={isLoading}
-          title="Zoom In"
+          title={t('preview.zoomIn')}
+          aria-label={t('preview.zoomIn')}
         >
           <Icons.zoomIn className="h-4 w-4" />
         </Button>
@@ -129,7 +133,8 @@ export function PDFPreview({ url }: PDFPreviewProps) {
           variant="ghost"
           onClick={resetZoom}
           disabled={isLoading}
-          title="Reset Zoom"
+          title={t('preview.resetZoom')}
+          aria-label={t('preview.resetZoom')}
         >
           <Icons.maximize className="h-4 w-4" />
         </Button>
@@ -137,12 +142,6 @@ export function PDFPreview({ url }: PDFPreviewProps) {
 
       {/* PDF Document */}
       <div className="flex-1 min-h-0 overflow-auto p-4">
-        {isLoading && (
-          <div className="flex items-center justify-center">
-            <Icons.loading className="h-8 w-8 animate-spin" />
-          </div>
-        )}
-
         <Document
           suspense={false}
           file={url}

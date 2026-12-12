@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Icons } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 
@@ -9,6 +10,7 @@ interface MediaPreviewProps {
 }
 
 export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
+  const { t } = useTranslation()
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement>(null)
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -24,7 +26,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
     const handleTimeUpdate = () => setCurrentTime(media.currentTime)
     const handleDurationChange = () => setDuration(Number.isFinite(media.duration) ? media.duration : 0)
     const handleEnded = () => setIsPlaying(false)
-    const handleError = () => setError('Failed to load media file')
+    const handleError = () => setError(t('preview.mediaLoadFailed'))
 
     const handlePlay = () => setIsPlaying(true)
     const handlePause = () => setIsPlaying(false)
@@ -46,7 +48,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
       media.removeEventListener('ended', handleEnded)
       media.removeEventListener('error', handleError)
     }
-  }, [])
+  }, [t])
 
   const togglePlayPause = () => {
     const media = mediaRef.current
@@ -55,7 +57,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
     if (isPlaying) {
       media.pause()
     } else {
-      void media.play().catch(() => setError('Playback could not start'))
+      void media.play().catch(() => setError(t('preview.playbackFailed')))
     }
   }
 
@@ -135,7 +137,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
           <input
             type="range"
             min="0"
-            aria-label="Playback position"
+            aria-label={t('preview.playbackPosition')}
             step="0.1"
             max={duration || 0}
             value={currentTime}
@@ -155,7 +157,8 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
               size="sm"
               variant="outline"
               onClick={togglePlayPause}
-              title={isPlaying ? 'Pause' : 'Play'}
+              title={isPlaying ? t('preview.pause') : t('preview.play')}
+              aria-label={isPlaying ? t('preview.pause') : t('preview.play')}
               className="border-border hover:bg-accent"
             >
               {isPlaying ? (
@@ -172,7 +175,8 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
               size="sm"
               variant="ghost"
               onClick={toggleMute}
-              title={isMuted ? 'Unmute' : 'Mute'}
+              title={isMuted ? t('preview.unmute') : t('preview.mute')}
+              aria-label={isMuted ? t('preview.unmute') : t('preview.mute')}
             >
               {isMuted || volume === 0 ? (
                 <Icons.volumeX className="h-4 w-4" />
@@ -184,7 +188,7 @@ export function MediaPreview({ url, fileName, type }: MediaPreviewProps) {
               type="range"
               min="0"
               max="1"
-              aria-label="Volume"
+              aria-label={t('preview.volume')}
               step="0.01"
               value={isMuted ? 0 : volume}
               onChange={handleVolumeChange}

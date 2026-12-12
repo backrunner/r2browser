@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch'
 import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
@@ -9,6 +10,7 @@ interface ImagePreviewProps {
 }
 
 export function ImagePreview({ url, fileName }: ImagePreviewProps) {
+  const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [imageDimensions, setImageDimensions] = useState<{ width: number; height: number } | null>(null)
@@ -23,19 +25,19 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
       setIsLoading(false)
     }
     img.onerror = () => {
-      setError('Failed to load image')
+      setError(t('preview.imageLoadFailed'))
       setIsLoading(false)
     }
     img.src = url
     return () => { img.onload = null; img.onerror = null }
-  }, [url])
+  }, [url, t])
 
   if (isLoading) {
     return (
       <div className="flex items-center justify-center h-full min-h-0">
         <div className="text-center">
           <Icons.loading className="h-8 w-8 animate-spin mx-auto mb-2" />
-          <p className="text-sm text-muted-foreground">Loading image...</p>
+          <p className="text-sm text-muted-foreground">{t('preview.loadingImage')}</p>
         </div>
       </div>
     )
@@ -71,7 +73,8 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
                 variant="ghost"
                 className="h-7 w-7 p-0"
                 onClick={() => zoomIn()}
-                title="Zoom In"
+                title={t('preview.zoomIn')}
+                aria-label={t('preview.zoomIn')}
               >
                 <Icons.zoomIn className="h-4 w-4" />
               </Button>
@@ -80,7 +83,8 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
                 variant="ghost"
                 className="h-7 w-7 p-0"
                 onClick={() => zoomOut()}
-                title="Zoom Out"
+                title={t('preview.zoomOut')}
+                aria-label={t('preview.zoomOut')}
               >
                 <Icons.zoomOut className="h-4 w-4" />
               </Button>
@@ -89,7 +93,8 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
                 variant="ghost"
                 className="h-7 w-7 p-0"
                 onClick={() => resetTransform()}
-                title="Reset Zoom"
+                title={t('preview.resetZoom')}
+                aria-label={t('preview.resetZoom')}
               >
                 <Icons.maximize className="h-4 w-4" />
               </Button>
@@ -110,7 +115,7 @@ export function ImagePreview({ url, fileName }: ImagePreviewProps) {
               <img
                 src={url}
                 alt={fileName}
-                className="h-full w-auto max-w-full object-contain"
+                className="max-h-full max-w-full object-contain"
               />
             </TransformComponent>
           </>

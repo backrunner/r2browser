@@ -197,8 +197,24 @@ export function SettingsDialog({ open, onOpenChange, onCheckForUpdates }: Settin
             <TabsContent value="general" className="mt-0 space-y-6">
               <SettingsSection title={t('settings.defaultView')}>
                 <div className="choice-group" role="group" aria-label={t('settings.defaultView')}>
-                  <button aria-pressed={defaultViewMode === 'list'} onClick={() => setDefaultViewMode('list')}><Icons.list />{t('fileManager.listView')}</button>
-                  <button aria-pressed={defaultViewMode === 'grid'} onClick={() => setDefaultViewMode('grid')}><Icons.grid />{t('fileManager.gridView')}</button>
+                  <button
+                    aria-pressed={defaultViewMode === 'list'}
+                    onClick={() => {
+                      setDefaultViewMode('list')
+                      useAppStore.getState().setViewMode('list')
+                    }}
+                  >
+                    <Icons.list />{t('fileManager.listView')}
+                  </button>
+                  <button
+                    aria-pressed={defaultViewMode === 'grid'}
+                    onClick={() => {
+                      setDefaultViewMode('grid')
+                      useAppStore.getState().setViewMode('grid')
+                    }}
+                  >
+                    <Icons.grid />{t('fileManager.gridView')}
+                  </button>
                 </div>
               </SettingsSection>
               <SettingsSection title={t('settings.storageSync')}>

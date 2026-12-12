@@ -15,6 +15,7 @@ function load(filename) {
 }
 const { createTaskLimiter } = load(resolve('src/lib/task-limiter.ts'))
 const { readPreviewText, isFileSizePreviewable, getPreviewType } = load(resolve('src/lib/preview.ts'))
+const { formatSafeDate, formatTransferSpeed, getFileTypeLabel, parseValidDate } = load(resolve('src/lib/file.ts'))
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
@@ -50,4 +51,24 @@ test('preview stream enforces actual byte limits and cancels excess data', async
   assert.equal(await readPreviewText(new Response('')), '')
   assert.equal(isFileSizePreviewable({ type: 'file', name: 'empty.txt', size: 0 }), true)
   assert.equal(getPreviewType({ type: 'file', name: 'sound.ogg' }), 'audio')
+  assert.equal(getPreviewType({ type: 'file', name: 'main.rs', contentType: 'application/octet-stream' }), 'text')
+  assert.equal(getPreviewType({ type: 'file', name: 'config.yaml', contentType: 'application/octet-stream' }), 'text')
+  assert.equal(getPreviewType({ type: 'file', name: 'doc.pdf', contentType: 'application/octet-stream' }), 'pdf')
+  assert.equal(getPreviewType({ type: 'file', name: 'index.js', contentType: 'application/javascript; charset=utf-8' }), 'text')
+  assert.equal(getPreviewType({ type: 'file', name: 'archive.bin', contentType: 'application/octet-stream' }), 'unknown')
+})
+
+test('file helpers handle invalid dates, octet-stream labels, and transfer speeds safely', () => {
+  assert.equal(parseValidDate(''), undefined)
+  assert.equal(parseValidDate('not-a-date'), undefined)
+  assert.equal(parseValidDate('2026-10-18T12:00:00Z')?.toISOString(), '2026-10-18T12:00:00.000Z')
+  assert.equal(formatSafeDate('', { fallback: '-' }), '-')
+  assert.equal(formatSafeDate('invalid', { fallback: '—' }), '—')
+  assert.notEqual(formatSafeDate('2026-10-18T12:00:00Z', { locale: 'en' }), '-')
+  assert.equal(getFileTypeLabel('photo.png', 'application/octet-stream'), 'Image')
+  assert.equal(getFileTypeLabel('archive.bin', 'application/octet-stream'), 'BIN File')
+  assert.equal(formatTransferSpeed(0), '')
+  assert.equal(formatTransferSpeed(512), '512 B/s')
+  assert.equal(formatTransferSpeed(2048), '2.0 KB/s')
+  assert.equal(formatTransferSpeed(5 * 1024 * 1024), '5.0 MB/s')
 })

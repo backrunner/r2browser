@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import React, { useEffect, useRef, useState, useCallback, lazy, Suspense } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { save } from '@tauri-apps/plugin-dialog'
+import { invoke } from '@tauri-apps/api/core'
 import { useAppStore } from '@/stores/app-store'
 import { usePreferencesStore } from '@/stores/preferences-store'
 import { useTabStore } from '@/stores/tab-store'
@@ -15,13 +16,13 @@ import { SortingControls } from '@/components/file-explorer/SortingControls'
 import { SearchFiltersPanel } from '@/components/file-explorer/SearchFilters'
 import { applySearchFilters, countActiveFilters, defaultFilters, type SearchFilters } from '@/components/file-explorer/search-filter-utils'
 import { logUserAction, logError } from '../lib/logger'
-import { FileItem, FileDropPayload } from '@/types'
+import { FileItem, FileDropPayload, S3ListResult } from '@/types'
 import { generateUniqueFileName } from '@/components/dialogs/file-conflict-utils'
 import { join } from '@tauri-apps/api/path'
 import { toast } from '@/hooks/use-toast'
 import { useKeyboardShortcuts } from '@/hooks/use-keyboard-shortcuts'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { normalizePath } from '@/lib/file'
+import { normalizePath, parseValidDate } from '@/lib/file'
 
 // Lazy load heavy dialog components to improve startup performance
 const FileUploadDialog = lazy(() => import('@/components/dialogs/FileUploadDialog').then(m => ({ default: m.FileUploadDialog })))
@@ -133,7 +134,7 @@ export function FileManagerPage() {
     const context = dialogContextRef.current
     const state = useAppStore.getState()
     if (!context || state.currentSession?.id !== context.sessionId || state.currentPath !== context.path || state.sessionRevision !== context.revision) {
-      throw new Error('The connection or folder changed. Close this dialog and try again.')
+      throw new Error(t('fileManager.connectionChanged'))
     }
     return context
   }
@@ -151,8 +152,12 @@ export function FileManagerPage() {
     suggestedName: string
   }>>([])
   const [conflictIndex, setConflictIndex] = useState(0)
-  const [pendingUploads, setPendingUploads] = useState<{ files: File[]; path: string; sessionId: string } | null>(null)
+  const [pendingUploads, setPendingUploads] = useState<{ files: File[]; path: string; sessionId: string; existingNames: string[] } | null>(null)
   const [resolvedFiles, setResolvedFiles] = useState<Map<string, { action: 'skip' | 'overwrite' | 'rename'; newName?: string }>>(new Map())
+
+  useEffect(() => {
+    setLastSelectedIndex(null)
+  }, [currentPath, searchQuery, searchFilters, sortBy, sortOrder])
 
   useEffect(() => {
     if (!sessionId || !isInitialized) {
@@ -341,7 +346,7 @@ export function FileManagerPage() {
       const movedEntries: Array<{ sourceKey: string; destKey: string }> = []
 
       for (const file of _files) {
-        if (connectionChanged()) throw new Error('The connection changed. Remaining moves were stopped.')
+        if (connectionChanged()) throw new Error(t('fileManager.moveConnectionChanged'))
         // Calculate the new key
         const fileName = file.name
         const newKey = normalizedTargetPath ? `${normalizedTargetPath}/${fileName}` : fileName
@@ -375,7 +380,13 @@ export function FileManagerPage() {
 
       await logUserAction('Files moved', { fileCount: _files.length })
     } catch (error) {
-      await logUserAction('Move failed', { error: error instanceof Error ? error.message : String(error) })
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      toast({
+        variant: 'destructive',
+        title: t('fileManager.moveFailed'),
+        description: errorMessage,
+      })
+      await logUserAction('Move failed', { error: errorMessage })
     }
   }
 
@@ -462,8 +473,14 @@ export function FileManagerPage() {
       }
       await logUserAction('All downloads processed')
     } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      toast({
+        variant: 'destructive',
+        title: t('fileManager.downloadFailed'),
+        description: errorMessage,
+      })
       await logUserAction('Download handler error', {
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage,
         stack: error instanceof Error ? error.stack : undefined
       })
     }
@@ -541,7 +558,7 @@ export function FileManagerPage() {
       // Show error toast
       toast({
         variant: 'destructive',
-        title: 'Rename failed',
+        title: t('fileManager.renameFailed'),
         description: errorMessage,
       })
 
@@ -550,19 +567,11 @@ export function FileManagerPage() {
     }
   }
 
-  const handleDelete = async (_files: FileItem[]) => {
-    captureDialogContext()
-    setFilesToDelete(_files)
-    setShowDeleteDialog(true)
-    await logUserAction('Delete files requested', { fileCount: _files.length })
-  }
-
-  const handleDeleteConfirm = async () => {
-    const operationSessionId = requireDialogContext().sessionId
+  const executeDelete = async (targets: FileItem[], operationSessionId: string) => {
     const connectionChanged = () => useAppStore.getState().currentSession?.id !== operationSessionId
     try {
-      const fileKeys = filesToDelete.filter(f => f.type === 'file').map(f => f.key)
-      const folderKeys = filesToDelete.filter(f => f.type === 'folder').map(f => f.key)
+      const fileKeys = targets.filter(f => f.type === 'file').map(f => f.key)
+      const folderKeys = targets.filter(f => f.type === 'folder').map(f => f.key)
 
       // Delete files by setting them as selected and calling deleteSelectedFiles
       if (fileKeys.length > 0) {
@@ -572,7 +581,7 @@ export function FileManagerPage() {
 
       // Delete folders
       for (const folderKey of folderKeys) {
-        if (connectionChanged()) throw new Error('The connection changed. Remaining deletions were stopped.')
+        if (connectionChanged()) throw new Error(t('fileManager.deleteConnectionChanged'))
         await useAppStore.getState().deleteFolder(folderKey)
       }
 
@@ -580,20 +589,40 @@ export function FileManagerPage() {
       // Clear selection
       useAppStore.getState().clearSelection()
 
-      await logUserAction('Files deleted', { fileCount: filesToDelete.length })
+      await logUserAction('Files deleted', { fileCount: targets.length })
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error)
 
       // Show error toast
       toast({
         variant: 'destructive',
-        title: 'Delete failed',
+        title: t('fileManager.deleteFailed'),
         description: errorMessage,
       })
 
       await logUserAction('Delete failed', { error: errorMessage })
       throw error
     }
+  }
+
+  const handleDelete = async (_files: FileItem[]) => {
+    if (_files.length === 0) return
+    captureDialogContext()
+    if (!usePreferencesStore.getState().confirmDelete) {
+      const operationSessionId = useAppStore.getState().currentSession?.id
+      if (!operationSessionId) return
+      await logUserAction('Delete files directly (confirmation disabled)', { fileCount: _files.length })
+      await executeDelete(_files, operationSessionId).catch(() => undefined)
+      return
+    }
+    setFilesToDelete(_files)
+    setShowDeleteDialog(true)
+    await logUserAction('Delete files requested', { fileCount: _files.length })
+  }
+
+  const handleDeleteConfirm = async () => {
+    const operationSessionId = requireDialogContext().sessionId
+    await executeDelete(filesToDelete, operationSessionId)
   }
 
   const handlePreview = async (file: FileItem) => {
@@ -621,7 +650,7 @@ export function FileManagerPage() {
       // Show error toast
       toast({
         variant: 'destructive',
-        title: 'Failed to create folder',
+        title: t('fileManager.createFolderFailed'),
         description: errorMessage,
       })
       throw error
@@ -636,44 +665,82 @@ export function FileManagerPage() {
   const handleUploadFiles = async (_files: File[], _path: string) => {
     if (!currentSession || useAppStore.getState().currentSession?.id !== currentSession.id) return
     captureDialogContext()
-    // Check for conflicts with existing files
-    const existingFileNames = files.filter(f => f.type === 'file').map(f => f.name)
-    const conflictingFiles: Array<{
-      sourceFile: { name: string; size?: number; lastModified?: Date }
-      existingFile: { name: string; size?: number; lastModified?: Date }
-      suggestedName: string
-    }> = []
+    const targetPath = normalizePath(_path)
+    const currentNormalizedPath = normalizePath(currentPath)
 
-    for (const file of _files) {
-      const existingFile = files.find(f => f.type === 'file' && f.name === file.name)
-      if (existingFile) {
-        conflictingFiles.push({
-          sourceFile: {
-            name: file.name,
-            size: file.size,
-            lastModified: new Date(file.lastModified),
-          },
-          existingFile: {
-            name: existingFile.name,
-            size: existingFile.size,
-            lastModified: existingFile.lastModified,
-          },
-          suggestedName: generateUniqueFileName(file.name, existingFileNames),
-        })
+    if (usePreferencesStore.getState().confirmOverwrite) {
+      let existingFilesInTarget: Array<{ name: string; size?: number; lastModified?: Date }> = []
+
+      if (targetPath === currentNormalizedPath) {
+        existingFilesInTarget = files
+          .filter(f => f.type === 'file')
+          .map(f => ({ name: f.name, size: f.size, lastModified: f.lastModified }))
+      } else {
+        try {
+          const targetPrefix = targetPath ? `${targetPath}/` : ''
+          const listing = await invoke<S3ListResult>('list_objects', {
+            sessionId: currentSession.id,
+            prefix: targetPrefix,
+            delimiter: '/',
+            maxKeys: 1000,
+          })
+          existingFilesInTarget = listing.objects
+            .map(obj => {
+              const relative = obj.key.substring(targetPrefix.length)
+              if (!relative || relative.includes('/') || relative === '.folder') return null
+              return {
+                name: relative,
+                size: obj.size,
+                lastModified: parseValidDate(obj.last_modified),
+              }
+            })
+            .filter((item): item is { name: string; size: number; lastModified: Date | undefined } => item !== null)
+        } catch (error) {
+          await logError(error, 'Failed to inspect target folder for upload conflicts', 'file-manager')
+        }
+      }
+
+      const existingFileNames = existingFilesInTarget.map(f => f.name)
+      const conflictingFiles: Array<{
+        sourceFile: { name: string; size?: number; lastModified?: Date }
+        existingFile: { name: string; size?: number; lastModified?: Date }
+        suggestedName: string
+      }> = []
+
+      for (const file of _files) {
+        const existingFile = existingFilesInTarget.find(f => f.name === file.name)
+        if (existingFile) {
+          conflictingFiles.push({
+            sourceFile: {
+              name: file.name,
+              size: file.size,
+              lastModified: new Date(file.lastModified),
+            },
+            existingFile: {
+              name: existingFile.name,
+              size: existingFile.size,
+              lastModified: existingFile.lastModified,
+            },
+            suggestedName: generateUniqueFileName(file.name, existingFileNames),
+          })
+        }
+      }
+
+      if (conflictingFiles.length > 0) {
+        // Show conflict dialog
+        setConflicts(conflictingFiles)
+        setConflictIndex(0)
+        setPendingUploads({ files: _files, path: targetPath, sessionId: currentSession.id, existingNames: existingFileNames })
+        setResolvedFiles(new Map())
+        setShowConflictDialog(true)
+        return
       }
     }
 
-    if (conflictingFiles.length > 0) {
-      // Show conflict dialog
-      setConflicts(conflictingFiles)
-      setConflictIndex(0)
-      setPendingUploads({ files: _files, path: normalizePath(_path), sessionId: currentSession.id })
-      setResolvedFiles(new Map())
-      setShowConflictDialog(true)
-    } else {
-      // No conflicts, proceed with upload
-      await enqueueUploads(_files, normalizePath(_path))
-    }
+    // Queue uploads in background so dialogs close immediately while progress tracks in Tasks
+    void enqueueUploads(_files, targetPath).catch((error) => {
+      void logError(error, 'Upload failed', 'file-manager')
+    })
   }
 
   const handleConflictResolve = async (resolution: 'skip' | 'overwrite' | 'rename' | 'cancel', applyToAll: boolean) => {
@@ -686,7 +753,7 @@ export function FileManagerPage() {
       return
     }
     requireDialogContext()
-    if (useAppStore.getState().currentSession?.id !== pendingUploads.sessionId) throw new Error('The connection changed. Select the files again.')
+    if (useAppStore.getState().currentSession?.id !== pendingUploads.sessionId) throw new Error(t('fileManager.uploadConnectionChanged'))
 
     const newResolved = new Map(resolvedFiles)
     const currentConflict = conflicts[conflictIndex]
@@ -699,7 +766,7 @@ export function FileManagerPage() {
       for (let i = conflictIndex; i < conflicts.length; i++) {
         const conflict = conflicts[i]
         if (resolution === 'rename') {
-          const existingNames = [...files.map((file) => file.name), ...pendingUploads.files.map(file => file.name), ...getResolvedRenameNames()]
+          const existingNames = [...pendingUploads.existingNames, ...pendingUploads.files.map(file => file.name), ...getResolvedRenameNames()]
           newResolved.set(conflict.sourceFile.name, {
             action: 'rename',
             newName: generateUniqueFileName(conflict.sourceFile.name, existingNames),
@@ -718,7 +785,7 @@ export function FileManagerPage() {
     } else {
       // Handle single conflict
       if (resolution === 'rename') {
-        const existingNames = [...files.map((file) => file.name), ...pendingUploads.files.map(file => file.name), ...getResolvedRenameNames()]
+        const existingNames = [...pendingUploads.existingNames, ...pendingUploads.files.map(file => file.name), ...getResolvedRenameNames()]
         newResolved.set(currentConflict.sourceFile.name, {
           action: 'rename',
           newName: generateUniqueFileName(currentConflict.sourceFile.name, existingNames),
@@ -772,7 +839,9 @@ export function FileManagerPage() {
     }
 
     if (filesToUpload.length > 0) {
-      await enqueueUploads(filesToUpload.map(f => f.file), path)
+      void enqueueUploads(filesToUpload.map(f => f.file), path).catch((error) => {
+        void logError(error, 'Upload failed', 'file-manager')
+      })
     }
   }
 
@@ -797,7 +866,7 @@ export function FileManagerPage() {
       // Show error toast
       toast({
         variant: 'destructive',
-        title: 'Paste failed',
+        title: t('fileManager.pasteFailed'),
         description: errorMessage,
       })
 
@@ -974,10 +1043,10 @@ export function FileManagerPage() {
 
   if (!isSessionReady) {
     return (
-      <div className="h-screen flex items-center justify-center">
+      <div className="h-full flex items-center justify-center">
         <div className="text-center">
           <Icons.loading className="h-8 w-8 animate-spin mx-auto mb-4" />
-          <p>Loading session...</p>
+          <p>{t('session.loadingSession')}</p>
         </div>
       </div>
     )
@@ -1150,6 +1219,7 @@ export function FileManagerPage() {
         )}
         <FileList
           files={filteredFiles}
+          currentPath={currentPath}
           viewMode={viewMode}
           selectedFiles={selectedFiles}
           onFileClick={handleFileClick}
@@ -1182,7 +1252,7 @@ export function FileManagerPage() {
             <span className="truncate" title={`/${currentPath}`}>/{currentPath || currentSession.config.bucket_name}</span>
             <span className="h-3 w-px bg-border" aria-hidden="true" />
             <span>
-              {currentSession.config.type === 'r2' ? 'Cloudflare R2' : 'S3 Compatible'}
+              {currentSession.config.type === 'r2' ? t('session.cloudflareR2') : t('session.s3Compatible')}
             </span>
           </div>
 
@@ -1194,7 +1264,7 @@ export function FileManagerPage() {
             {isLoading && (
               <>
                 <Icons.loading className="h-3 w-3 animate-spin" />
-                <span>Loading…</span>
+                <span>{t('common.loading')}</span>
               </>
             )}
           </div>
@@ -1256,7 +1326,7 @@ export function FileManagerPage() {
         {showConflictDialog && conflicts.length > 0 && (
           <FileConflictDialog
             open={showConflictDialog}
-            onOpenChange={setShowConflictDialog}
+            onOpenChange={(next) => { if (!next) void handleConflictResolve('cancel', false) }}
             conflicts={conflicts}
             currentIndex={conflictIndex}
             onResolve={handleConflictResolve}

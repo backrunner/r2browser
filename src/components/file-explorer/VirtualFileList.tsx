@@ -1,11 +1,10 @@
 import { useEffect, useMemo, type CSSProperties, type MouseEvent } from 'react'
 import { List, useListCallbackRef, type RowComponentProps } from 'react-window'
 import { AutoSizer } from 'react-virtualized-auto-sizer'
-import { format } from 'date-fns'
 import { useTranslation } from 'react-i18next'
 import { Icons } from '@/components/ui/icons'
 import { FileItem } from '@/types'
-import { formatFileSize, getFileTypeLabel } from '@/lib/file'
+import { formatFileSize, formatSafeDate, getFileTypeLabel } from '@/lib/file'
 import { FileContextMenu } from './FileContextMenu'
 import { useDragAndDrop } from '@/hooks/use-drag-and-drop'
 
@@ -14,6 +13,7 @@ type DraggablePropsGetter = ReturnType<typeof useDragAndDrop>['getDraggableProps
 
 interface VirtualFileListProps {
   files: FileItem[]
+  currentPath?: string
   selectedFiles: string[]
   onFileClick: (file: FileItem, e: MouseEvent) => void
   onFileDoubleClick: (file: FileItem) => void
@@ -123,7 +123,7 @@ const FileRow = ({
   isDropTarget,
   isDraggedFile,
 }: FileRowProps) => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const file = files[index]
 
   if (!file) return null
@@ -183,11 +183,11 @@ const FileRow = ({
         </div>
 
         <div className="col-span-2 flex items-center text-sm text-muted-foreground">
-          {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType) : t('files.folder')}
+          {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType, t) : t('files.folder')}
         </div>
 
         <div className="col-span-2 flex items-center text-sm text-muted-foreground">
-          {file.lastModified ? format(file.lastModified, 'MMM d, yyyy HH:mm') : '-'}
+          {formatSafeDate(file.lastModified, { includeTime: true, locale: i18n.resolvedLanguage })}
         </div>
       </div>
     </FileContextMenu>
@@ -196,6 +196,7 @@ const FileRow = ({
 
 export function VirtualFileList({
   files,
+  currentPath = '',
   selectedFiles,
   onFileClick,
   onFileDoubleClick,
@@ -309,7 +310,7 @@ export function VirtualFileList({
         onUpload={onUpload}
         onRefresh={onRefresh}
       >
-        <div className="flex items-center justify-center py-12 h-full select-none" {...getDragProps('')}>
+        <div className="flex items-center justify-center py-12 h-full select-none" {...getDragProps(currentPath)}>
           <div className="text-center">
             {isSearching ? (
               <>
@@ -348,7 +349,7 @@ export function VirtualFileList({
       onUpload={onUpload}
       onRefresh={onRefresh}
     >
-      <div className="h-full flex flex-col" {...getDragProps('')}>
+      <div className="h-full flex flex-col" {...getDragProps(currentPath)}>
         <div className="explorer-columns explorer-heading select-none">
           <div className="col-span-6">{t('files.name')}</div>
           <div className="col-span-2">{t('files.size')}</div>

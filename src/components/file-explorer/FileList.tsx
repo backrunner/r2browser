@@ -7,11 +7,11 @@ import { FileItem } from '@/types'
 import { VirtualFileList } from './VirtualFileList'
 import { FileContextMenu } from './FileContextMenu'
 import { useDragAndDrop } from '@/hooks/use-drag-and-drop'
-import { format } from 'date-fns'
-import { getFileTypeLabel, formatFileSize } from '@/lib/file'
+import { getFileTypeLabel, formatFileSize, formatSafeDate } from '@/lib/file'
 
 interface FileListProps {
   files: FileItem[]
+  currentPath?: string
   viewMode: 'list' | 'grid'
   selectedFiles: string[]
   onFileClick: (file: FileItem, e: React.MouseEvent) => void
@@ -65,6 +65,7 @@ function FileGrid({ files, renderFile, selectedKey }: Omit<GridRowData, 'columns
 
 export function FileList({
   files,
+  currentPath = '',
   viewMode,
   selectedFiles,
   onFileClick,
@@ -88,7 +89,7 @@ export function FileList({
   searchQuery = '',
   isFiltering = false,
 }: FileListProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const selectedKeys = useMemo(() => new Set(selectedFiles), [selectedFiles])
   const selectedFileObjects = useMemo(() => files.filter(file => selectedKeys.has(file.key)), [files, selectedKeys])
   const { getDragProps, getDraggableProps, isDropTarget, isDraggedFile } = useDragAndDrop({
@@ -172,7 +173,7 @@ export function FileList({
       >
         <div
           className="flex items-center justify-center py-12 h-full select-none"
-          {...getDragProps('')}
+          {...getDragProps(currentPath)}
         >
           <div className="text-center">
             {isSearching ? (
@@ -213,7 +214,7 @@ export function FileList({
         onUpload={onUpload}
         onRefresh={onRefresh}
       >
-        <div className="h-full min-h-0" {...getDragProps('')}>
+        <div className="h-full min-h-0" {...getDragProps(currentPath)}>
           <FileGrid files={files} selectedKey={selectedFiles.length === 1 ? selectedFiles[0] : undefined} renderFile={(file) => {
             const isSelected = selectedKeys.has(file.key)
             const isDragged = isDraggedFile(file)
@@ -278,6 +279,7 @@ export function FileList({
     return (
       <VirtualFileList
         files={files}
+        currentPath={currentPath}
         selectedFiles={selectedFiles}
         onFileClick={onFileClick}
         onFileDoubleClick={onFileDoubleClick}
@@ -314,7 +316,7 @@ export function FileList({
       onUpload={onUpload}
       onRefresh={onRefresh}
     >
-      <div className="h-full flex flex-col overflow-hidden" {...getDragProps('')}>
+      <div className="h-full flex flex-col overflow-hidden" {...getDragProps(currentPath)}>
         {/* Header */}
         <div className="explorer-columns explorer-heading select-none">
           <div className="col-span-6">{t('files.name')}</div>
@@ -374,11 +376,11 @@ export function FileList({
                   </div>
 
                   <div className="col-span-2 flex items-center text-sm text-muted-foreground">
-                    {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType) : t('files.folder')}
+                    {file.type === 'file' ? getFileTypeLabel(file.name, file.contentType, t) : t('files.folder')}
                   </div>
 
                   <div className="col-span-2 flex items-center text-sm text-muted-foreground">
-                    {file.lastModified ? format(file.lastModified, 'MMM d, yyyy HH:mm') : '-'}
+                    {formatSafeDate(file.lastModified, { includeTime: true, locale: i18n.resolvedLanguage })}
                   </div>
                 </div>
               </FileContextMenu>

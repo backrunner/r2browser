@@ -90,42 +90,63 @@ export function getContentTypeFromExtension(filename: string): string {
   return mimeTypes[extension || ''] || 'application/octet-stream'
 }
 
+type FileTypeTranslate = (
+  key: string,
+  options: { defaultValue: string; [key: string]: unknown }
+) => string
+
 /**
  * Get human-readable file type from MIME type or extension
  */
-export function getFileTypeLabel(filename: string, contentType?: string): string {
-  // Use provided contentType if available
-  const mimeType = contentType || getContentTypeFromExtension(filename)
+export function getFileTypeLabel(
+  filename: string,
+  contentType?: string,
+  translate?: FileTypeTranslate
+): string {
+  const label = (key: string, fallback: string, options?: Record<string, unknown>) =>
+    translate ? translate(key, { ...options, defaultValue: fallback }) : fallback
 
-  if (mimeType.startsWith('image/')) return 'Image'
-  if (mimeType.startsWith('video/')) return 'Video'
-  if (mimeType.startsWith('audio/')) return 'Audio'
-  if (mimeType.startsWith('text/')) return 'Text'
-  if (mimeType === 'application/pdf') return 'PDF'
-  if (mimeType.includes('word')) return 'Word Document'
-  if (mimeType.includes('excel') || mimeType.includes('spreadsheet')) return 'Spreadsheet'
-  if (mimeType.includes('powerpoint') || mimeType.includes('presentation')) return 'Presentation'
-  if (mimeType === 'application/json') return 'JSON'
-  if (mimeType === 'application/xml') return 'XML'
-  if (mimeType.includes('zip') || mimeType.includes('compressed') || mimeType.includes('tar') || mimeType.includes('gzip')) return 'Archive'
+  // Treat generic octet-stream as unknown so extension detection can provide a helpful label
+  const normalizedContentType = contentType?.split(';')[0].trim().toLowerCase()
+  const mimeType =
+    normalizedContentType &&
+    normalizedContentType !== 'application/octet-stream' &&
+    normalizedContentType !== 'binary/octet-stream'
+      ? normalizedContentType
+      : getContentTypeFromExtension(filename)
 
-  // Extract extension as fallback
-  const extension = filename.split('.').pop()?.toUpperCase()
-  if (extension && extension.length <= 4) {
-    return `${extension} File`
+  if (mimeType.startsWith('image/')) return label('fileTypes.image', 'Image')
+  if (mimeType.startsWith('video/')) return label('fileTypes.video', 'Video')
+  if (mimeType.startsWith('audio/')) return label('fileTypes.audio', 'Audio')
+  if (mimeType.startsWith('text/')) return label('fileTypes.text', 'Text')
+  if (mimeType === 'application/pdf') return label('fileTypes.pdf', 'PDF')
+  if (mimeType.includes('word')) return label('fileTypes.word', 'Word Document')
+  if (mimeType.includes('excel') || mimeType.includes('spreadsheet')) return label('fileTypes.spreadsheet', 'Spreadsheet')
+  if (mimeType.includes('powerpoint') || mimeType.includes('presentation')) return label('fileTypes.presentation', 'Presentation')
+  if (mimeType === 'application/json') return label('fileTypes.json', 'JSON')
+  if (mimeType === 'application/xml') return label('fileTypes.xml', 'XML')
+  if (mimeType.includes('zip') || mimeType.includes('compressed') || mimeType.includes('tar') || mimeType.includes('gzip')) {
+    return label('fileTypes.archive', 'Archive')
   }
 
-  return 'File'
+  // Extract extension as fallback
+  const dotIndex = filename.lastIndexOf('.')
+  const extension = dotIndex > 0 ? filename.slice(dotIndex + 1).toUpperCase() : undefined
+  if (extension && extension.length <= 5) {
+    return label('fileTypes.extFile', `${extension} File`, { ext: extension })
+  }
+
+  return label('fileTypes.file', 'File')
 }
 
 /**
  * Format file size to human-readable string
  */
 export function formatFileSize(bytes?: number): string {
-  if (bytes === undefined || bytes === null) return 'Unknown size'
+  if (bytes === undefined || bytes === null || !Number.isFinite(bytes)) return 'Unknown size'
 
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let size = bytes
+  let size = Math.max(0, bytes)
   let unitIndex = 0
 
   while (size >= 1024 && unitIndex < units.length - 1) {
@@ -137,17 +158,53 @@ export function formatFileSize(bytes?: number): string {
 }
 
 /**
- * Format date to human-readable string
+ * Format transfer speed in bytes/sec to human-readable string
  */
-export function formatDate(date?: Date | string): string {
-  if (!date) return ''
-  const d = typeof date === 'string' ? new Date(date) : date
-  if (isNaN(d.getTime())) return ''
-  return d.toLocaleDateString(undefined, {
+export function formatTransferSpeed(bytesPerSecond?: number): string {
+  if (!bytesPerSecond || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return ''
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s']
+  let speed = bytesPerSecond
+  let unitIndex = 0
+
+  while (speed >= 1024 && unitIndex < units.length - 1) {
+    speed /= 1024
+    unitIndex++
+  }
+
+  return unitIndex === 0 ? `${Math.round(speed)} ${units[unitIndex]}` : `${speed.toFixed(1)} ${units[unitIndex]}`
+}
+
+/**
+ * Parse a date input and return a valid Date instance, or undefined if missing/invalid
+ */
+export function parseValidDate(date?: Date | string | number | null): Date | undefined {
+  if (date === undefined || date === null || date === '') return undefined
+  const parsed = date instanceof Date ? date : new Date(date)
+  return Number.isFinite(parsed.getTime()) ? parsed : undefined
+}
+
+/**
+ * Format date safely with Intl.DateTimeFormat, returning a fallback if invalid/missing
+ */
+export function formatSafeDate(
+  date?: Date | string | number | null,
+  options?: { includeTime?: boolean; locale?: string; fallback?: string }
+): string {
+  const { includeTime = false, locale, fallback = '-' } = options ?? {}
+  const parsed = parseValidDate(date)
+  if (!parsed) return fallback
+
+  return new Intl.DateTimeFormat(locale || undefined, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+    ...(includeTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+  }).format(parsed)
+}
+
+/**
+ * Format date to human-readable string
+ */
+export function formatDate(date?: Date | string, locale?: string): string {
+  return formatSafeDate(date, { includeTime: true, locale, fallback: '' })
 }

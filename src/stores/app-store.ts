@@ -22,7 +22,7 @@ import {
 } from '../types'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { logger, logError } from '../lib/logger'
-import { normalizePath, getFolderFromKey, getContentTypeFromExtension } from '../lib/file'
+import { normalizePath, getFolderFromKey, getContentTypeFromExtension, parseValidDate } from '../lib/file'
 import { useTabStore } from './tab-store'
 import { usePreferencesStore } from './preferences-store'
 import { restorePreferences, sharedPreferencesStorage } from '@/lib/shared-preferences-storage'
@@ -39,6 +39,34 @@ usePreferencesStore.subscribe(state => {
 
 const OBJECT_LIST_PAGE_SIZE = 1000
 const BROWSER_UPLOAD_PATH_PREFIX = 'browser://'
+
+function sortFileItems(
+  files: FileItem[],
+  sortBy: 'name' | 'size' | 'modified',
+  sortOrder: 'asc' | 'desc'
+): FileItem[] {
+  return [...files].sort((a, b) => {
+    // Folders always come first
+    if (a.type !== b.type) {
+      return a.type === 'folder' ? -1 : 1
+    }
+
+    let comparison = 0
+    switch (sortBy) {
+      case 'name':
+        comparison = a.name.localeCompare(b.name)
+        break
+      case 'size':
+        comparison = (a.size || 0) - (b.size || 0)
+        break
+      case 'modified':
+        comparison = (a.lastModified?.getTime() || 0) - (b.lastModified?.getTime() || 0)
+        break
+    }
+
+    return sortOrder === 'asc' ? comparison : -comparison
+  })
+}
 let latestFileLoadRequestId = 0
 const activeBrowserUploads = new Map<string, XMLHttpRequest>()
 const activeTaskInterruptions = new Map<string, 'paused' | 'cancelled'>()
@@ -423,7 +451,7 @@ export const useAppStore = create<AppState & AppActions>()(
       isLoading: false,
       error: null,
       searchQuery: '',
-      viewMode: 'list' as 'list' | 'grid',
+      viewMode: usePreferencesStore.getState().defaultViewMode,
       sortBy: 'name' as 'name' | 'size' | 'modified',
       sortOrder: 'asc' as 'asc' | 'desc',
       isSplitView: false,
@@ -884,7 +912,7 @@ export const useAppStore = create<AppState & AppActions>()(
                 key: obj.key,
                 type: 'file',
                 size: obj.size,
-                lastModified: new Date(obj.last_modified),
+                lastModified: parseValidDate(obj.last_modified),
                 contentType: obj.content_type,
               })
             } else if (pathParts.length > 1) {
@@ -902,31 +930,9 @@ export const useAppStore = create<AppState & AppActions>()(
             }
           }
 
-          const files = Array.from(fileMap.values())
-
           // Sort files
           const { sortBy, sortOrder } = get()
-          files.sort((a, b) => {
-            // Folders first
-            if (a.type !== b.type) {
-              return a.type === 'folder' ? -1 : 1
-            }
-
-            let comparison = 0
-            switch (sortBy) {
-              case 'name':
-                comparison = a.name.localeCompare(b.name)
-                break
-              case 'size':
-                comparison = (a.size || 0) - (b.size || 0)
-                break
-              case 'modified':
-                comparison = (a.lastModified?.getTime() || 0) - (b.lastModified?.getTime() || 0)
-                break
-            }
-
-            return sortOrder === 'asc' ? comparison : -comparison
-          })
+          const files = sortFileItems(Array.from(fileMap.values()), sortBy, sortOrder)
 
           const state = get()
           const shouldApplyResult =
@@ -1014,7 +1020,10 @@ export const useAppStore = create<AppState & AppActions>()(
               }
 
               recoveredTasks.push(uploadTask)
-              await logger.info('Recovered task () - Progress%')
+              await logger.info('Recovered unfinished transfer task', 'app-store', {
+                status: uploadTask.status,
+                progress: uploadTask.progress,
+              })
             }
 
             // Add recovered tasks to uploads queue
@@ -1225,10 +1234,14 @@ export const useAppStore = create<AppState & AppActions>()(
 
       updateFileInList: (oldKey: string, newFile: Partial<FileItem> & { key: string }) => {
         set((state) => ({
-          files: state.files.map((file) =>
-            file.key === oldKey
-              ? { ...file, ...newFile }
-              : file
+          files: sortFileItems(
+            state.files.map((file) =>
+              file.key === oldKey
+                ? { ...file, ...newFile }
+                : file
+            ),
+            state.sortBy,
+            state.sortOrder
           ),
         }))
       },
@@ -1245,34 +1258,10 @@ export const useAppStore = create<AppState & AppActions>()(
           // Remove existing file with same key (handle duplicates)
           const existingFiles = state.files.filter(f => f.key !== file.key)
 
-          // Add new file
-          const updatedFiles = [...existingFiles, file]
-
-          // Sort files according to current settings
-          const { sortBy, sortOrder } = state
-          updatedFiles.sort((a, b) => {
-            // Folders first
-            if (a.type !== b.type) {
-              return a.type === 'folder' ? -1 : 1
-            }
-
-            let comparison = 0
-            switch (sortBy) {
-              case 'name':
-                comparison = a.name.localeCompare(b.name)
-                break
-              case 'size':
-                comparison = (a.size || 0) - (b.size || 0)
-                break
-              case 'modified':
-                comparison = (a.lastModified?.getTime() || 0) - (b.lastModified?.getTime() || 0)
-                break
-            }
-
-            return sortOrder === 'asc' ? comparison : -comparison
-          })
-
-          return { files: updatedFiles }
+          // Add new file and sort according to current settings
+          return {
+            files: sortFileItems([...existingFiles, file], state.sortBy, state.sortOrder),
+          }
         })
       },
 
@@ -1802,6 +1791,7 @@ export const useAppStore = create<AppState & AppActions>()(
                   loaded: uploaded,
                   size: total || u.size,
                   progress,
+                  speedBps: Number(p.speed_bps || 0),
                   updatedAt: Date.now(),
                 } : u)
               }))
@@ -1902,6 +1892,7 @@ export const useAppStore = create<AppState & AppActions>()(
                   loaded: uploaded,
                   size: total || u.size,
                   progress,
+                  speedBps: Number(p.speed_bps || 0),
                   updatedAt: Date.now(),
                 } : u),
               }))
@@ -1917,11 +1908,10 @@ export const useAppStore = create<AppState & AppActions>()(
                 errorMessage: null,
               })
               await invoke('upload_object_with_progress', {
-                window: null,
                 sessionId: taskSessionId,
                 key: remoteKey,
                 filePath: localPath,
-                contentType: null,
+                contentType: getContentTypeFromExtension(remoteKey),
                 taskId,
               })
 
@@ -2305,8 +2295,14 @@ export const useAppStore = create<AppState & AppActions>()(
       setError: (error: string | null) => set({ error }),
       setSearchQuery: (query: string) => set({ searchQuery: query }),
       setViewMode: (mode: 'list' | 'grid') => set({ viewMode: mode }),
-      setSortBy: (sortBy: 'name' | 'size' | 'modified') => set({ sortBy }),
-      setSortOrder: (order: 'asc' | 'desc') => set({ sortOrder: order }),
+      setSortBy: (sortBy: 'name' | 'size' | 'modified') => set((state) => ({
+        sortBy,
+        files: sortFileItems(state.files, sortBy, state.sortOrder),
+      })),
+      setSortOrder: (order: 'asc' | 'desc') => set((state) => ({
+        sortOrder: order,
+        files: sortFileItems(state.files, state.sortBy, order),
+      })),
       toggleSplitView: () => set((state) => ({ isSplitView: !state.isSplitView })),
 
       // Utility functions
@@ -2519,14 +2515,15 @@ export const useAppStore = create<AppState & AppActions>()(
     {
       name: 'r2browser-storage',
       merge: (saved, current) => {
-        const restored = restorePreferences(saved, { viewMode: 'list', sortBy: 'name', sortOrder: 'asc' })
+        const defaultViewMode = usePreferencesStore.getState().defaultViewMode
+        const restored = restorePreferences(saved, { viewMode: defaultViewMode, sortBy: 'name', sortOrder: 'asc' })
         return { ...current,
           viewMode: restored.viewMode === 'grid' ? 'grid' : 'list',
           sortBy: restored.sortBy === 'size' || restored.sortBy === 'modified' ? restored.sortBy : 'name',
           sortOrder: restored.sortOrder === 'desc' ? 'desc' : 'asc',
         }
       },
-      storage: sharedPreferencesStorage({ viewMode: 'list' as 'list' | 'grid', sortBy: 'name' as 'name' | 'size' | 'modified', sortOrder: 'asc' as 'asc' | 'desc' }),
+      storage: sharedPreferencesStorage({ viewMode: usePreferencesStore.getState().defaultViewMode, sortBy: 'name' as 'name' | 'size' | 'modified', sortOrder: 'asc' as 'asc' | 'desc' }),
       partialize: (state) => ({
         // Only persist UI preferences, not sensitive session data
         viewMode: state.viewMode,

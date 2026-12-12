@@ -473,3 +473,37 @@ test('invalid preference JSON falls back to defaults and remains editable', t =>
   app.getState().setViewMode('grid')
   assert.equal(JSON.parse(storage.get('r2browser-storage')).state.viewMode, 'grid')
 })
+
+test('changing sortBy, sortOrder, or renaming a file re-sorts the loaded file list with folders first', t => {
+  const window = realm('main', bus()); t.after(window.dispose)
+  const app = window.load('@/stores/app-store').useAppStore
+  app.setState({
+    files: [
+      { key: 'b.txt', name: 'b.txt', type: 'file', size: 100, lastModified: new Date('2026-01-02T00:00:00Z') },
+      { key: 'folder/', name: 'folder', type: 'folder' },
+      { key: 'a.txt', name: 'a.txt', type: 'file', size: 500, lastModified: new Date('2026-01-01T00:00:00Z') },
+    ],
+  })
+  const names = () => Array.from(app.getState().files, f => f.name)
+  app.getState().setSortBy('name')
+  assert.deepEqual(names(), ['folder', 'a.txt', 'b.txt'])
+  app.getState().setSortOrder('desc')
+  assert.deepEqual(names(), ['folder', 'b.txt', 'a.txt'])
+  app.getState().setSortBy('size')
+  assert.deepEqual(names(), ['folder', 'a.txt', 'b.txt'])
+  app.getState().setSortOrder('asc')
+  assert.deepEqual(names(), ['folder', 'b.txt', 'a.txt'])
+  app.getState().setSortBy('name')
+  app.getState().updateFileInList('a.txt', { key: 'z.txt', name: 'z.txt' })
+  assert.deepEqual(names(), ['folder', 'b.txt', 'z.txt'])
+})
+
+test('i18n locale files stay in full key parity between English and Chinese', () => {
+  const en = JSON.parse(readFileSync(resolve(root, 'src/i18n/locales/en.json'), 'utf8'))
+  const zh = JSON.parse(readFileSync(resolve(root, 'src/i18n/locales/zh.json'), 'utf8'))
+  const collectKeys = (obj, prefix = '') => Object.entries(obj).flatMap(([k, v]) => {
+    const key = prefix ? `${prefix}.${k}` : k
+    return v && typeof v === 'object' && !Array.isArray(v) ? collectKeys(v, key) : [key]
+  }).sort()
+  assert.deepEqual(collectKeys(en), collectKeys(zh))
+})

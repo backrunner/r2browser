@@ -52,7 +52,7 @@ export function useUpdater() {
     downloading: false,
     readyToInstall: false,
     error: null,
-    currentVersion: appInfo?.version ?? '0.1.0',
+    currentVersion: appInfo?.version ?? (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.1.0'),
     latestVersion: null,
     updateInfo: null,
     channel: updateChannel,

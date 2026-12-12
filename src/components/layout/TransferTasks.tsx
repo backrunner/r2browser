@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
 import { Progress } from '@/components/ui/progress'
 import { toast } from '@/hooks/use-toast'
+import { formatTransferSpeed } from '@/lib/file'
 
 export function TransferTasks() {
   const { t } = useTranslation()
@@ -74,7 +75,7 @@ export function TransferTasks() {
                         </button>
                       )}
 
-                      {u.status === 'error' && (
+                      {u.status === 'error' && !u.id.startsWith('local-') && (
                         <button
                           className="text-primary hover:text-primary/80 p-1"
                           onClick={async (e) => {
@@ -126,7 +127,7 @@ export function TransferTasks() {
                   ) : (
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span className="capitalize">{t(`fileManager.status.${u.type === 'download' && u.status === 'uploading' ? 'downloading' : u.status}`)}</span>
-                      <span>{u.speedBps > 0 ? `${(u.speedBps/1024).toFixed(1)} KB/s` : ''}</span>
+                      <span>{formatTransferSpeed(u.speedBps)}</span>
                     </div>
                   )}
                 </div>

@@ -1,37 +1,52 @@
 import { FileItem, FilePreview } from '@/types'
 
+const TEXT_MIME_TYPES = new Set([
+  'application/json',
+  'application/xml',
+  'application/javascript',
+  'application/x-javascript',
+  'application/typescript',
+  'application/xhtml+xml',
+  'application/yaml',
+  'application/x-yaml',
+  'application/toml',
+  'application/sql',
+  'application/graphql',
+])
+
+const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'])
+const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'ogv', 'avi', 'mov', 'mkv'])
+const AUDIO_EXTENSIONS = new Set(['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a'])
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'json', 'xml', 'csv', 'html', 'htm', 'css', 'scss', 'sass', 'less',
+  'js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'tsx', 'jsx', 'py', 'rb', 'java', 'c', 'h', 'cpp',
+  'hpp', 'cs', 'php', 'rs', 'go', 'swift', 'kt', 'sh', 'bash', 'zsh', 'yaml', 'yml', 'toml',
+  'sql', 'graphql', 'ini', 'conf', 'env', 'log', 'dockerfile',
+])
+
 /**
  * Determine the preview type for a file
  */
 export function getPreviewType(file: FileItem): FilePreview['type'] {
-  if (!file.contentType) {
-    // Fall back to extension-based detection
-    const ext = file.name.split('.').pop()?.toLowerCase()
+  const mimeType = file.contentType?.split(';')[0].trim().toLowerCase()
 
-    if (ext && ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'].includes(ext)) {
-      return 'image'
-    }
-    if (ext && ['mp4', 'webm', 'ogv', 'avi', 'mov'].includes(ext)) {
-      return 'video'
-    }
-    if (ext && ['mp3', 'wav', 'ogg', 'flac', 'aac', 'm4a'].includes(ext)) {
-      return 'audio'
-    }
-    if (ext && ['txt', 'md', 'json', 'xml', 'csv', 'html', 'css', 'js', 'ts', 'tsx', 'jsx', 'py', 'java', 'c', 'cpp', 'rs', 'go', 'sh', 'yaml', 'yml', 'toml'].includes(ext)) {
-      return 'text'
-    }
-    if (ext === 'pdf') {
-      return 'pdf'
-    }
-    return 'unknown'
+  if (mimeType) {
+    if (mimeType.startsWith('image/')) return 'image'
+    if (mimeType.startsWith('video/')) return 'video'
+    if (mimeType.startsWith('audio/')) return 'audio'
+    if (mimeType.startsWith('text/') || TEXT_MIME_TYPES.has(mimeType)) return 'text'
+    if (mimeType === 'application/pdf') return 'pdf'
   }
 
-  // Use MIME type if available
-  if (file.contentType.startsWith('image/')) return 'image'
-  if (file.contentType.startsWith('video/')) return 'video'
-  if (file.contentType.startsWith('audio/')) return 'audio'
-  if (file.contentType.startsWith('text/') || file.contentType === 'application/json' || file.contentType === 'application/xml') return 'text'
-  if (file.contentType === 'application/pdf') return 'pdf'
+  // Fall back to extension-based detection when contentType is missing, generic (e.g. octet-stream), or unrecognized
+  const dotIndex = file.name.lastIndexOf('.')
+  const ext = dotIndex > 0 ? file.name.slice(dotIndex + 1).toLowerCase() : file.name.toLowerCase()
+
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image'
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video'
+  if (AUDIO_EXTENSIONS.has(ext)) return 'audio'
+  if (TEXT_EXTENSIONS.has(ext)) return 'text'
+  if (ext === 'pdf') return 'pdf'
 
   return 'unknown'
 }

@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow'
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 import { invoke } from '@tauri-apps/api/core'
 import {
   Dialog,
@@ -10,7 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import { Icons } from '@/components/ui/icons'
 import { FileItem, FilePreview, PresignedUrlResponse } from '@/types'
-import { getFileTypeLabel } from '@/lib/file'
+import { formatSafeDate, getFileTypeLabel } from '@/lib/file'
 import {
   getPreviewType,
   isPreviewable,
@@ -32,6 +33,7 @@ interface FilePreviewDialogProps {
 }
 
 export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProps) {
+  const { t, i18n } = useTranslation()
   const { currentSession } = useAppStore(useShallow(state => ({
     currentSession: state.currentSession,
   })))
@@ -59,7 +61,7 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
         if (shouldApply()) {
           setPreview({
             type: 'unknown',
-            error: 'This file type cannot be previewed',
+            error: t('preview.unsupported'),
           })
           setIsLoading(false)
         }
@@ -71,7 +73,7 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
         if (shouldApply()) {
           setPreview({
             type: previewType,
-            error: 'File is too large to preview',
+            error: t('preview.tooLarge'),
           })
           setIsLoading(false)
         }
@@ -93,7 +95,7 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
       if (previewType === 'text') {
         const textResponse = await fetch(url, { signal })
         if (!textResponse.ok) {
-          throw new Error('Failed to fetch file content')
+          throw new Error(t('preview.fetchFailed'))
         }
         const content = await readPreviewText(textResponse)
 
@@ -119,7 +121,9 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
       if (shouldApply()) {
         setPreview({
           type: 'unknown',
-          error: `Failed to load preview: ${error instanceof Error ? error.message : 'Unknown error'}`,
+          error: t('preview.loadFailed', {
+            error: error instanceof Error ? error.message : t('preview.unknownError'),
+          }),
         })
       }
     } finally {
@@ -127,7 +131,7 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
         setIsLoading(false)
       }
     }
-  }, [sessionId])
+  }, [sessionId, t])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -143,20 +147,6 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
     return () => { controller.abort(); previewRequestIdRef.current += 1 }
   }, [file, open, loadPreview])
 
-  // Handle keyboard shortcuts
-  useEffect(() => {
-    if (!open) return
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose()
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, onClose])
-
   if (!file) return null
 
   const renderPreview = () => {
@@ -165,7 +155,7 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
         <div className="flex items-center justify-center h-full min-h-0 select-none">
           <div className="text-center">
             <Icons.loading className="h-8 w-8 animate-spin mx-auto mb-2" />
-            <p className="text-sm text-muted-foreground">Loading preview...</p>
+            <p className="text-sm text-muted-foreground">{t('preview.loading')}</p>
           </div>
         </div>
       )
@@ -216,7 +206,7 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
             <div className="text-center">
               <Icons.eye className="h-12 w-12 mx-auto mb-2 text-muted-foreground" />
               <p className="text-sm text-muted-foreground">
-                Preview not available for this file type
+                {t('preview.notAvailable')}
               </p>
             </div>
           </div>
@@ -225,22 +215,22 @@ export function FilePreviewDialog({ file, open, onClose }: FilePreviewDialogProp
   }
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
       <DialogContent className="max-w-5xl h-[80vh] overflow-hidden flex flex-col border-border shadow-xl">
         <DialogHeader>
           <DialogTitle className="flex items-center space-x-2 leading-normal py-1 min-w-0">
             <Icons.file className="h-5 w-5 flex-shrink-0" />
             <span className="truncate">{file.name}</span>
           </DialogTitle>
-          <DialogDescription className="sr-only">File preview</DialogDescription>
+          <DialogDescription className="sr-only">{t('preview.description')}</DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4 flex-1 min-h-0 overflow-hidden">
           <dl className="preview-metadata border-b pb-4">
-            <div><dt>Size</dt><dd>{formatFileSize(file.size)}</dd></div>
-            <div><dt>Type</dt><dd>{getFileTypeLabel(file.name, file.contentType)}</dd></div>
-            <div><dt>Modified</dt><dd>{file.lastModified?.toLocaleDateString() || '—'}</dd></div>
-            <div className="min-w-0 truncate" title={file.key}><dt>Key</dt><dd>{file.key}</dd></div>
+            <div><dt>{t('files.size')}</dt><dd>{formatFileSize(file.size)}</dd></div>
+            <div><dt>{t('files.type')}</dt><dd>{getFileTypeLabel(file.name, file.contentType, t)}</dd></div>
+            <div><dt>{t('files.modified')}</dt><dd>{formatSafeDate(file.lastModified, { locale: i18n.resolvedLanguage, fallback: '—' })}</dd></div>
+            <div className="min-w-0 truncate" title={file.key}><dt>{t('preview.key')}</dt><dd>{file.key}</dd></div>
           </dl>
 
           {/* Preview Area */}
