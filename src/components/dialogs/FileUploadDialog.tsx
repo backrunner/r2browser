@@ -81,7 +81,7 @@ export function FileUploadDialog({
         <DialogHeader>
           <DialogTitle>{t('upload.title')}</DialogTitle>
           <DialogDescription>
-            {t('upload.uploadTo', { path: currentPath || 'root' })}
+            {currentPath ? t('upload.uploadTo', { path: currentPath }) : t('upload.uploadToRoot')}
           </DialogDescription>
         </DialogHeader>
 
@@ -144,8 +144,8 @@ export function FileUploadDialog({
           {isUploading && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
-                <span>Uploading {totalFiles} file{totalFiles !== 1 ? 's' : ''}...</span>
-                <span className="text-muted-foreground">Check progress in upload queue</span>
+                <span>{t('upload.uploadingCount', { count: totalFiles })}</span>
+                <span className="text-muted-foreground">{t('upload.checkProgress')}</span>
               </div>
             </div>
           )}
@@ -163,12 +163,12 @@ export function FileUploadDialog({
             {isUploading ? (
               <>
                 <Icons.loading className="h-4 w-4 mr-2 animate-spin" />
-                Uploading...
+                {t('upload.uploading')}
               </>
             ) : (
               <>
                 <Icons.upload className="h-4 w-4 mr-2" />
-                Upload {selectedFiles.length} file{selectedFiles.length !== 1 ? 's' : ''}
+                {t('upload.uploadButton', { count: selectedFiles.length })}
               </>
             )}
           </Button>

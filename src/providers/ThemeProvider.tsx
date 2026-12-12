@@ -51,6 +51,7 @@ export function ThemeProvider({
     }
 
     root.classList.add(effectiveTheme)
+    root.style.colorScheme = effectiveTheme
     setResolvedTheme(effectiveTheme)
 
     // Remove inline style after CSS takes over
@@ -78,6 +79,7 @@ export function ThemeProvider({
 
       root.classList.remove('light', 'dark')
       root.classList.add(systemTheme)
+      root.style.colorScheme = systemTheme
       setResolvedTheme(systemTheme)
     }
 

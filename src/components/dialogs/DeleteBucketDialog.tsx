@@ -42,7 +42,7 @@ export function DeleteBucketDialog({
   }, [open])
 
   const handleConfirm = async () => {
-    if (!bucket || !isMatch) return
+    if (!bucket || !isMatch || isDeleting) return
     setIsDeleting(true)
     try {
       await onConfirm(bucket)
@@ -53,7 +53,7 @@ export function DeleteBucketDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next && !isDeleting) onClose() }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-destructive">
@@ -65,9 +65,16 @@ export function DeleteBucketDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 py-4">
+        <form
+          id="delete-bucket-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void handleConfirm()
+          }}
+          className="space-y-4 py-4"
+        >
           <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
-            <p className="font-medium">{t('deleteDialog.folderWarning')}</p>
+            <p className="font-medium">{t('deleteBucket.warning')}</p>
           </div>
 
           <div className="space-y-2">
@@ -77,6 +84,7 @@ export function DeleteBucketDialog({
             <Input
               id="bucket-name"
               value={inputValue}
+              disabled={isDeleting}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder={bucketName}
               className="font-mono"
@@ -84,15 +92,16 @@ export function DeleteBucketDialog({
               autoFocus
             />
           </div>
-        </div>
+        </form>
 
         <DialogFooter className="gap-2 sm:gap-0">
           <Button variant="outline" onClick={onClose} disabled={isDeleting}>
             {t('common.cancel')}
           </Button>
           <Button
+            type="submit"
+            form="delete-bucket-form"
             variant="destructive"
-            onClick={handleConfirm}
             disabled={!isMatch || isDeleting}
           >
             {isDeleting ? (

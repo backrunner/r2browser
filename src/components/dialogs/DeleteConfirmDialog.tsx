@@ -97,7 +97,7 @@ export function DeleteConfirmDialog({ files, open, onOpenChange, onConfirm }: De
 
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter className="mt-4">
-          <Button variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
+          <Button variant="outline" autoFocus disabled={isSubmitting} onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
           <Button variant="destructive" disabled={isSubmitting || !files.length} onClick={handleConfirm}>

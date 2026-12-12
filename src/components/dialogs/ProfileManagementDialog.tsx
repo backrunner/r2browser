@@ -11,10 +11,11 @@ import {
 import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
 import { ProfileForm } from '@/components/welcome/ProfileForm'
+import { ConfirmDialog } from '@/components/dialogs/ConfirmDialog'
 import { useAppStore } from '@/stores/app-store'
 import { toast } from '@/hooks/use-toast'
 import { CloudflareProfile } from '@/types'
-import { format } from 'date-fns'
+import { formatSafeDate } from '@/lib/file'
 
 interface ProfileManagementDialogProps {
   open: boolean
@@ -27,7 +28,7 @@ export function ProfileManagementDialog({
   open,
   onOpenChange,
 }: ProfileManagementDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { profiles, deleteProfile, setCurrentProfile, loadProfiles } = useAppStore(useShallow(state => ({
     profiles: state.profiles,
     deleteProfile: state.deleteProfile,
@@ -36,6 +37,7 @@ export function ProfileManagementDialog({
   })))
   const [viewMode, setViewMode] = useState<ViewMode>('list')
   const [editingProfile, setEditingProfile] = useState<CloudflareProfile | null>(null)
+  const [deletingProfile, setDeletingProfile] = useState<CloudflareProfile | null>(null)
 
   const handleAddProfile = () => {
     setEditingProfile(null)
@@ -47,13 +49,15 @@ export function ProfileManagementDialog({
     setViewMode('edit')
   }
 
-  const handleDeleteProfile = async (profile: CloudflareProfile) => {
-    if (!confirm(t('profile.deleteConfirm', { name: profile.name }))) {
-      return
-    }
+  const handleDeleteProfile = (profile: CloudflareProfile) => {
+    setDeletingProfile(profile)
+  }
+
+  const handleConfirmDeleteProfile = async () => {
+    if (!deletingProfile) return
 
     try {
-      await deleteProfile(profile.id)
+      await deleteProfile(deletingProfile.id)
     } catch (error) {
       toast({
         title: t('common.error'),
@@ -63,6 +67,7 @@ export function ProfileManagementDialog({
         }),
         variant: 'destructive',
       })
+      throw error
     }
   }
 
@@ -149,7 +154,7 @@ export function ProfileManagementDialog({
                             {profile.last_used && (
                               <span className="flex items-center">
                                 <Icons.clock className="h-3 w-3 mr-1" />
-                                {format(new Date(profile.last_used), 'MMM d, yyyy')}
+                                {formatSafeDate(profile.last_used, { locale: i18n.resolvedLanguage })}
                               </span>
                             )}
                           </div>
@@ -228,10 +233,21 @@ export function ProfileManagementDialog({
   )
 
   return (
-    <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="max-w-lg max-h-[80vh] overflow-hidden flex flex-col">
-        {viewMode === 'list' ? renderList() : renderForm()}
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog open={open} onOpenChange={handleClose}>
+        <DialogContent className="max-w-lg max-h-[80vh] overflow-hidden flex flex-col">
+          {viewMode === 'list' ? renderList() : renderForm()}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={deletingProfile !== null}
+        onOpenChange={(isOpen) => { if (!isOpen) setDeletingProfile(null) }}
+        title={t('profile.deleteProfileTitle')}
+        description={deletingProfile ? t('profile.deleteConfirm', { name: deletingProfile.name }) : ''}
+        confirmLabel={t('common.delete')}
+        onConfirm={handleConfirmDeleteProfile}
+      />
+    </>
   )
 }

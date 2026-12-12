@@ -43,20 +43,22 @@ export function ProfileSelector({
           className={cn(
             'flex items-center justify-between gap-2 px-2 py-1 rounded-md border border-border bg-background hover:bg-accent transition-colors',
             'text-sm font-medium select-none outline-none focus:ring-2 focus:ring-ring',
-            'h-8 w-40 min-w-0'
+            'h-8 w-40 min-w-0 overflow-hidden'
           )}
         >
-          <div className="flex items-center gap-2 flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
             <Icons.cloud className="h-4 w-4 flex-shrink-0" />
-            <Select.Value placeholder={t('profile.selectProfile')}>
-              {currentProfile ? (
-                <span className="truncate">{currentProfile.name}</span>
-              ) : (
-                <span className="text-muted-foreground">{t('profile.selectProfile')}</span>
-              )}
-            </Select.Value>
+            <span className="min-w-0 flex-1 truncate text-left">
+              <Select.Value placeholder={t('profile.selectProfile')}>
+                {currentProfile ? (
+                  <span className="block truncate">{currentProfile.name}</span>
+                ) : (
+                  <span className="block truncate text-muted-foreground">{t('profile.selectProfile')}</span>
+                )}
+              </Select.Value>
+            </span>
           </div>
-          <Select.Icon>
+          <Select.Icon className="flex-shrink-0">
             <Icons.chevronRight className="h-4 w-4 rotate-90" />
           </Select.Icon>
         </Select.Trigger>
@@ -64,7 +66,7 @@ export function ProfileSelector({
         <Select.Portal>
           <Select.Content
             className={cn(
-              'overflow-hidden rounded-md border border-border bg-popover shadow-lg',
+              'z-50 overflow-hidden rounded-md border border-border bg-popover shadow-lg',
               'animate-in fade-in-80'
             )}
             position="popper"

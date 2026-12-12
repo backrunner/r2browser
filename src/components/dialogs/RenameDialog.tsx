@@ -1,4 +1,4 @@
-import { useState, useEffect, type KeyboardEvent } from 'react'
+import { useState, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -57,12 +57,6 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
     } finally { setIsSubmitting(false) }
   }
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleRename()
-    }
-  }
-
   if (!file) return null
 
   return (
@@ -75,7 +69,14 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
           </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 py-1">
+        <form
+          id="rename-file-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void handleRename()
+          }}
+          className="space-y-4 py-1"
+        >
           <div className="space-y-2">
             <label htmlFor="name" className="block text-sm font-medium break-all select-none">
               {t('renameDialog.currentName', { name: file.name })}
@@ -88,7 +89,6 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
                 setNewName(e.target.value)
                 setError(null)
               }}
-              onKeyDown={handleKeyDown}
               placeholder={t('renameDialog.newName')}
               autoFocus
             />
@@ -99,13 +99,17 @@ export function RenameDialog({ file, open, onOpenChange, onRename }: RenameDialo
               </p>
             )}
           </div>
-        </div>
+        </form>
 
         <DialogFooter>
           <Button variant="outline" disabled={isSubmitting} onClick={() => onOpenChange(false)}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={handleRename} disabled={!newName.trim() || newName.trim() === file.name}>
+          <Button
+            type="submit"
+            form="rename-file-form"
+            disabled={isSubmitting || !newName.trim() || newName.trim() === file.name}
+          >
             {t('common.rename')}
           </Button>
         </DialogFooter>

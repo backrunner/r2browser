@@ -23,6 +23,28 @@ interface CorsManagementDialogProps {
   onClose: () => void
 }
 
+interface EditableCorsRule {
+  originsInput: string
+  allowed_methods: string[]
+  headersInput: string
+  exposed_headers: string[]
+  max_age_seconds?: number
+}
+
+function toEditableRule(rule: CorsRule): EditableCorsRule {
+  return {
+    originsInput: rule.allowed_origins.join(', '),
+    allowed_methods: [...rule.allowed_methods],
+    headersInput: rule.allowed_headers.join(', '),
+    exposed_headers: [...(rule.exposed_headers ?? [])],
+    max_age_seconds: rule.max_age_seconds,
+  }
+}
+
+function splitCommaList(value: string): string[] {
+  return value.split(',').map((item) => item.trim()).filter(Boolean)
+}
+
 export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDialogProps) {
   const { t } = useTranslation()
   const { getBucketCors, updateBucketCors } = useAppStore(useShallow(state => ({
@@ -32,7 +54,7 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
   const [isLoading, setIsLoading] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [corsRules, setCorsRules] = useState<CorsRule[]>([])
+  const [corsRules, setCorsRules] = useState<EditableCorsRule[]>([])
 
   const loadCorsRules = useCallback(async () => {
     if (!bucket) return
@@ -42,7 +64,7 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
 
     try {
       const corsConfig = await getBucketCors(bucket.name)
-      setCorsRules(corsConfig.cors_rules || [])
+      setCorsRules((corsConfig.cors_rules || []).map(toEditableRule))
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err)
       // If no CORS rules exist, that's okay
@@ -50,12 +72,12 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
           errorMessage.toLowerCase().includes('no cors')) {
         setCorsRules([])
       } else {
-        setError(`Failed to load CORS rules: ${errorMessage}`)
+        setError(t('cors.loadFailed', { error: errorMessage }))
       }
     } finally {
       setIsLoading(false)
     }
-  }, [bucket, getBucketCors])
+  }, [bucket, getBucketCors, t])
 
   useEffect(() => {
     if (open && bucket) {
@@ -67,9 +89,9 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
     setCorsRules((previousRules) => [
       ...previousRules,
       {
-        allowed_origins: ['*'],
+        originsInput: '*',
         allowed_methods: ['GET'],
-        allowed_headers: ['*'],
+        headersInput: '*',
         exposed_headers: [],
         max_age_seconds: 3600,
       },
@@ -80,7 +102,7 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
     setCorsRules((previousRules) => previousRules.filter((_, i) => i !== index))
   }
 
-  const updateRule = <K extends keyof CorsRule>(index: number, field: K, value: CorsRule[K]) => {
+  const updateRule = <K extends keyof EditableCorsRule>(index: number, field: K, value: EditableCorsRule[K]) => {
     setCorsRules((previousRules) => previousRules.map((rule, ruleIndex) => (
       ruleIndex === index
         ? { ...rule, [field]: value }
@@ -91,7 +113,15 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
   const handleSave = async () => {
     if (!bucket) return
 
-    if (corsRules.some(rule => !rule.allowed_origins.some(origin => origin.trim()) || rule.allowed_methods.length === 0 || (rule.max_age_seconds !== undefined && (!Number.isInteger(rule.max_age_seconds) || rule.max_age_seconds < 0)))) {
+    const normalizedRules: CorsRule[] = corsRules.map((rule) => ({
+      allowed_origins: splitCommaList(rule.originsInput),
+      allowed_methods: rule.allowed_methods,
+      allowed_headers: splitCommaList(rule.headersInput),
+      exposed_headers: rule.exposed_headers,
+      max_age_seconds: rule.max_age_seconds,
+    }))
+
+    if (normalizedRules.some(rule => rule.allowed_origins.length === 0 || rule.allowed_methods.length === 0 || (rule.max_age_seconds !== undefined && (!Number.isInteger(rule.max_age_seconds) || rule.max_age_seconds < 0)))) {
       setError(t('cors.invalidRule'))
       return
     }
@@ -99,10 +129,10 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
     setError(null)
 
     try {
-      await updateBucketCors(bucket.name, { cors_rules: corsRules.map(rule => ({ ...rule, allowed_origins: rule.allowed_origins.map(value => value.trim()).filter(Boolean), allowed_headers: rule.allowed_headers.map(value => value.trim()).filter(Boolean) })) })
+      await updateBucketCors(bucket.name, { cors_rules: normalizedRules })
       onClose()
     } catch (err) {
-      setError(`Failed to update CORS rules: ${err}`)
+      setError(t('cors.updateFailed', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setIsSaving(false)
     }
@@ -159,15 +189,9 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
                           <Label htmlFor={`cors-origins-${index}`} className="text-xs">{t('cors.allowedOrigins')}</Label>
                           <Input
                             id={`cors-origins-${index}`}
-                            value={rule.allowed_origins.join(', ')}
-                            onChange={(e) =>
-                              updateRule(
-                                index,
-                                'allowed_origins',
-                                e.target.value.split(',').map((s) => s.trim())
-                              )
-                            }
-                            placeholder="https://example.com, *"
+                            value={rule.originsInput}
+                            onChange={(e) => updateRule(index, 'originsInput', e.target.value)}
+                            placeholder={t('cors.originsPlaceholder')}
                             className="text-sm"
                           />
                         </div>
@@ -199,15 +223,9 @@ export function CorsManagementDialog({ bucket, open, onClose }: CorsManagementDi
                           <Label htmlFor={`cors-headers-${index}`} className="text-xs">{t('cors.allowedHeaders')}</Label>
                           <Input
                             id={`cors-headers-${index}`}
-                            value={rule.allowed_headers.join(', ')}
-                            onChange={(e) =>
-                              updateRule(
-                                index,
-                                'allowed_headers',
-                                e.target.value.split(',').map((s) => s.trim())
-                              )
-                            }
-                            placeholder="Content-Type, Authorization, *"
+                            value={rule.headersInput}
+                            onChange={(e) => updateRule(index, 'headersInput', e.target.value)}
+                            placeholder={t('cors.headersPlaceholder')}
                             className="text-sm"
                           />
                         </div>

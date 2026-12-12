@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Icons } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import {
@@ -19,10 +20,6 @@ interface UpdateDialogProps {
   onCheckForUpdates: () => void;
 }
 
-function getChannelLabel(channel: UpdateStatus['channel']) {
-  return channel === 'beta' ? 'Beta channel' : 'Stable channel';
-}
-
 export function UpdateDialog({
   open,
   onOpenChange,
@@ -30,10 +27,23 @@ export function UpdateDialog({
   onUpdate,
   onCheckForUpdates,
 }: UpdateDialogProps) {
-  const channelLabel = getChannelLabel(status.channel);
+  const { t } = useTranslation();
+  const channelLabel = status.channel === 'beta' ? t('update.channelBeta') : t('update.channelStable');
   const progressLabel = status.totalBytes
     ? `${Math.round(status.downloadProgress ?? 0)}%`
-    : 'Preparing update...';
+    : t('update.preparing');
+
+  const description = status.error
+    ? t('update.errorDesc')
+    : status.checking
+      ? t('update.checkingDesc', { channel: channelLabel })
+      : status.downloading
+        ? t('update.downloadingDesc')
+        : status.readyToInstall
+          ? t('update.readyDesc')
+          : status.available
+            ? t('update.availableDesc', { channel: channelLabel })
+            : t('update.upToDateDesc', { channel: channelLabel });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -41,26 +51,17 @@ export function UpdateDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Icons.download className="h-5 w-5" />
-            Software Update
+            {t('update.title')}
           </DialogTitle>
           <DialogDescription>
-            {status.checking && `Checking ${channelLabel.toLowerCase()} for updates...`}
-            {status.available && !status.downloading && !status.readyToInstall && (
-              <>A new update is available on the {channelLabel.toLowerCase()}.</>
-            )}
-            {status.downloading && 'Downloading and preparing the update...'}
-            {status.readyToInstall && 'Update installed. Restart the app to finish.'}
-            {status.error && 'Could not complete the update. You can try again.'}
-            {!status.error && !status.checking && !status.available && !status.downloading && !status.readyToInstall && (
-              <>You are using the latest release from the {channelLabel.toLowerCase()}.</>
-            )}
+            {description}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-4">
           <div className="border-b pb-3 text-sm">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">Update Channel</span>
+              <span className="text-muted-foreground">{t('update.updateChannel')}</span>
               <span className="font-medium">{channelLabel}</span>
             </div>
           </div>
@@ -68,12 +69,12 @@ export function UpdateDialog({
           {(status.available || status.downloading || status.readyToInstall) && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Current Version</span>
+                <span className="text-muted-foreground">{t('update.currentVersion')}</span>
                 <span className="font-medium">{status.currentVersion}</span>
               </div>
               {status.latestVersion && (
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Latest Version</span>
+                  <span className="text-muted-foreground">{t('update.latestVersion')}</span>
                   <span className="font-medium text-green-600 dark:text-green-400">
                     {status.latestVersion}
                   </span>
@@ -85,7 +86,7 @@ export function UpdateDialog({
           {status.updateInfo?.body && (
             <div className="space-y-2">
               <p className="text-xs font-medium text-muted-foreground">
-                Release Notes
+                {t('update.releaseNotes')}
               </p>
               <p className="max-h-28 overflow-auto whitespace-pre-wrap text-sm text-muted-foreground">
                 {status.updateInfo.body}
@@ -130,41 +131,41 @@ export function UpdateDialog({
           {status.readyToInstall ? (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Later
+                {t('update.later')}
               </Button>
               <Button onClick={onUpdate} className="flex items-center gap-2">
                 <Icons.refresh className="h-4 w-4" />
-                Restart Now
+                {t('update.restartNow')}
               </Button>
             </>
           ) : status.available && !status.downloading ? (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
+                {t('common.cancel')}
               </Button>
               <Button onClick={onUpdate} className="flex items-center gap-2">
                 <Icons.download className="h-4 w-4" />
-                Download and Restart
+                {t('update.downloadAndRestart')}
               </Button>
             </>
           ) : status.downloading ? (
             <Button disabled className="w-full">
               <Icons.loader className="mr-2 h-4 w-4 animate-spin" />
-              Downloading...
+              {t('update.downloading')}
             </Button>
           ) : status.checking ? (
             <Button disabled className="w-full">
               <Icons.loader className="mr-2 h-4 w-4 animate-spin" />
-              Checking...
+              {t('update.checking')}
             </Button>
           ) : (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>
-                Close
+                {t('common.close')}
               </Button>
               <Button onClick={onCheckForUpdates} className="flex items-center gap-2">
                 <Icons.refresh className="h-4 w-4" />
-                Check Again
+                {t('update.checkAgain')}
               </Button>
             </>
           )}

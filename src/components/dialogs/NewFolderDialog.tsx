@@ -46,7 +46,7 @@ export function NewFolderDialog({ open, onOpenChange, currentPath, onCreate }: N
   const fullPathPreview = useMemo(() => {
     const base = currentPath ? (currentPath.endsWith('/') ? currentPath.slice(0, -1) : currentPath) : ''
     const n = name.trim()
-    if (!n) return base ? `${base}/` : '/'
+    if (!n) return base ? `/${base}/` : '/'
     return `${base ? `/${base}` : ''}/${n}/`
   }, [currentPath, name])
 
@@ -93,7 +93,7 @@ export function NewFolderDialog({ open, onOpenChange, currentPath, onCreate }: N
             {t('folder.pathDisplay', { path: fullPathPreview })}
           </div>
           {(error || (name && validationError)) && (
-            <div className="text-xs text-red-500 select-none">{error || validationError}</div>
+            <div className="text-xs text-destructive select-none">{error || validationError}</div>
           )}
         </form>
 

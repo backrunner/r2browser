@@ -12,6 +12,7 @@ import { ProfileSelector } from '@/components/welcome/ProfileSelector'
 import { CorsManagementDialog } from '@/components/dialogs/CorsManagementDialog'
 import { ProfileManagementDialog } from '@/components/dialogs/ProfileManagementDialog'
 import { DeleteBucketDialog } from '@/components/dialogs/DeleteBucketDialog'
+import { ConfirmDialog } from '@/components/dialogs/ConfirmDialog'
 import { SessionData, BucketInfo } from '@/types'
 import { toast } from '@/hooks/use-toast'
 import { info, logError } from '@/lib/logger'
@@ -55,6 +56,7 @@ export function WelcomePage() {
   const [editingSession, setEditingSession] = useState<SessionData | null>(null)
   const [corsManagementBucket, setCorsManagementBucket] = useState<BucketInfo | null>(null)
   const [deleteBucketTarget, setDeleteBucketTarget] = useState<BucketInfo | null>(null)
+  const [deleteSessionTargetId, setDeleteSessionTargetId] = useState<string | null>(null)
   const [profileDialogOpen, setProfileDialogOpen] = useState(false)
   const initializedRef = useRef(false)
 
@@ -93,19 +95,21 @@ export function WelcomePage() {
     setViewMode('edit-session')
   }
 
-  const handleSessionDelete = async (sessionId: string) => {
-    if (!confirm(t('welcome.deleteSessionConfirm'))) {
-      return
-    }
+  const handleSessionDelete = (sessionId: string) => {
+    setDeleteSessionTargetId(sessionId)
+  }
 
+  const handleConfirmSessionDelete = async () => {
+    if (!deleteSessionTargetId) return
     try {
-      await removeSession(sessionId)
+      await removeSession(deleteSessionTargetId)
     } catch (error) {
       toast({
         title: t('common.error'),
         description: String(error),
         variant: 'destructive',
       })
+      throw error
     }
   }
 
@@ -328,6 +332,15 @@ export function WelcomePage() {
         open={!!deleteBucketTarget}
         onClose={() => setDeleteBucketTarget(null)}
         onConfirm={handleDeleteBucketConfirm}
+      />
+
+      <ConfirmDialog
+        open={deleteSessionTargetId !== null}
+        onOpenChange={(open) => { if (!open) setDeleteSessionTargetId(null) }}
+        title={t('welcome.deleteSessionTitle')}
+        description={t('welcome.deleteSessionConfirm')}
+        confirmLabel={t('common.delete')}
+        onConfirm={handleConfirmSessionDelete}
       />
     </div>
   )

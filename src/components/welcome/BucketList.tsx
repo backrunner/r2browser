@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Icons } from '@/components/ui/icons'
 import { BucketInfo } from '@/types'
-import { format } from 'date-fns'
+import { formatSafeDate } from '@/lib/file'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -23,7 +23,7 @@ export function BucketList({
   onManageCors,
   onDeleteBucket,
 }: BucketListProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
 
   if (buckets.length === 0) {
     return (
@@ -59,8 +59,7 @@ export function BucketList({
                       </span>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                         <span className="flex items-center">
-
-                          {format(new Date(bucket.creation_date), 'MMM d, yyyy')}
+                          {formatSafeDate(bucket.creation_date, { locale: i18n.resolvedLanguage })}
                         </span>
                         {bucket.location && (
                           <span className="flex items-center">

@@ -112,12 +112,12 @@ export function Tab({
       <Icons.database className="h-3.5 w-3.5 flex-shrink-0" />
 
       {/* Tab content */}
-      <div className="flex flex-col items-start min-w-0 max-w-28">
-        <span className="truncate text-xs font-medium leading-tight">
+      <div className="flex flex-col items-start min-w-0 max-w-28 overflow-hidden">
+        <span className="w-full truncate text-xs font-medium leading-tight">
           {name}
         </span>
         {path && (
-          <span className="truncate text-[10px] text-muted-foreground leading-tight">
+          <span className="w-full truncate text-[10px] text-muted-foreground leading-tight">
             /{path}
           </span>
         )}

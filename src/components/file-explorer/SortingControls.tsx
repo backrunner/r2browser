@@ -34,30 +34,32 @@ export function SortingControls({
             variant="ghost"
             size="sm"
             className="h-8 px-2 gap-1"
-            title={`Sort by: ${sortByLabels[sortBy]}`}
+            title={t('sort.sortBy', { option: sortByLabels[sortBy] })}
           >
             <Icons.sort className="h-4 w-4" />
             <span className="text-xs hidden sm:inline">{sortByLabels[sortBy]}</span>
           </Button>
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content
-          sideOffset={6}
-          className="z-50 min-w-[140px] border border-border bg-background rounded-md p-1 shadow-lg"
-        >
-          {(Object.keys(sortByLabels) as SortBy[]).map((key) => (
-            <DropdownMenu.Item
-              key={key}
-              className={`flex items-center gap-2 px-2 py-1.5 text-sm rounded cursor-pointer outline-none hover:bg-accent ${
-                sortBy === key ? 'bg-accent/50' : ''
-              }`}
-              onSelect={() => onSortByChange(key)}
-            >
-              {sortBy === key && <Icons.check className="h-3 w-3" />}
-              {sortBy !== key && <span className="w-3" />}
-              {sortByLabels[key]}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            sideOffset={6}
+            className="z-50 min-w-[140px] border border-border bg-popover text-popover-foreground rounded-md p-1 shadow-lg"
+          >
+            {(Object.keys(sortByLabels) as SortBy[]).map((key) => (
+              <DropdownMenu.Item
+                key={key}
+                className={`flex items-center gap-2 px-2 py-1.5 text-sm rounded cursor-pointer outline-none hover:bg-accent focus:bg-accent ${
+                  sortBy === key ? 'bg-accent/50' : ''
+                }`}
+                onSelect={() => onSortByChange(key)}
+              >
+                {sortBy === key && <Icons.check className="h-3 w-3" />}
+                {sortBy !== key && <span className="w-3" />}
+                {sortByLabels[key]}
+              </DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
       </DropdownMenu.Root>
 
       <Button

@@ -170,7 +170,7 @@ export function SearchFiltersPanel({ filters, onFiltersChange, onReset }: Search
                         className="h-8 w-20"
                         min={0}
                       />
-                      <span className="text-sm text-muted-foreground">to</span>
+                      <span className="text-sm text-muted-foreground">{t('filters.to')}</span>
                     </>
                   )}
                   <Input

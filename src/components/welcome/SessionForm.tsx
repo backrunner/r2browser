@@ -2,6 +2,7 @@ import { useShallow } from 'zustand/react/shallow'
 import React, { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Icons } from '@/components/ui/icons'
 import { useAppStore } from '@/stores/app-store'
@@ -176,7 +177,10 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
 
       onSessionCreated(resultSessionId)
     } catch (err) {
-      setError(`Failed to ${isEditing ? 'update' : 'create'} session: ${err}`)
+      setError(t('session.saveFailed', {
+        action: isEditing ? t('common.update') : t('common.create'),
+        error: err instanceof Error ? err.message : String(err),
+      }))
     } finally {
       setIsLoading(false)
     }
@@ -256,11 +260,11 @@ export function SessionForm({ onSessionCreated, initialData, sessionId }: Sessio
                 onChange={(e) => handleInputChange('region', e.target.value)}
               />
               </label>
-              <label className="flex items-center space-x-2 select-none">
-                <input
-                  type="checkbox"
+              <label className="flex items-center space-x-2 select-none cursor-pointer">
+                <Checkbox
                   checked={formData.force_path_style || false}
-                  onChange={(e) => handleInputChange('force_path_style', e.target.checked)}
+                  disabled={isLoading || testingConnection}
+                  onCheckedChange={(checked) => handleInputChange('force_path_style', checked === true)}
                 />
                 <span className="text-sm">{t('session.forcePathStyle')}</span>
               </label>

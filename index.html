@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/src/assets/app-icon.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
   <title>R2 Browser</title>
 
   <!-- Immediate theme detection to prevent white flash -->
@@ -36,6 +37,7 @@
 
       // Apply theme class immediately
       document.documentElement.classList.add(effectiveTheme);
+      document.documentElement.style.colorScheme = effectiveTheme;
 
       // Set background color inline to prevent flash
       if (effectiveTheme === 'dark') {

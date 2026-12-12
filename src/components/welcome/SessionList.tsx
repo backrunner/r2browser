@@ -1,11 +1,12 @@
 import { useShallow } from 'zustand/react/shallow'
-import type { MouseEvent } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Icons } from '@/components/ui/icons'
 import { SessionData } from '@/types'
 import { useAppStore } from '@/stores/app-store'
-import { format } from 'date-fns'
+import { formatSafeDate } from '@/lib/file'
+import { ConfirmDialog } from '@/components/dialogs/ConfirmDialog'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -33,17 +34,18 @@ export function SessionList({
   maxItems,
   showAll = false
 }: SessionListProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { removeSession } = useAppStore(useShallow(state => ({
     removeSession: state.removeSession,
   })))
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const displaySessions = maxItems && !showAll ? sessions.slice(0, maxItems) : sessions
 
   const deleteSessionById = async (sessionId: string) => {
     if (onSessionDelete) {
       await onSessionDelete(sessionId)
-    } else if (confirm(t('welcome.deleteSessionConfirm'))) {
-      await removeSession(sessionId)
+    } else {
+      setConfirmDeleteId(sessionId)
     }
   }
 
@@ -98,7 +100,7 @@ export function SessionList({
                   <span className="block truncate text-sm font-medium">{session.name}</span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span>{getProviderLabel(session.config.type)}</span>
-                    <span>{format(new Date(session.last_accessed), 'MMM d, yyyy')}</span>
+                    <span>{formatSafeDate(session.last_accessed, { locale: i18n.resolvedLanguage })}</span>
                   </span>
                 </span>
               </button>
@@ -142,6 +144,18 @@ export function SessionList({
           </ContextMenuContent>
         </ContextMenu>
       ))}
+      <ConfirmDialog
+        open={confirmDeleteId !== null}
+        onOpenChange={(open) => { if (!open) setConfirmDeleteId(null) }}
+        title={t('welcome.deleteSessionTitle')}
+        description={t('welcome.deleteSessionConfirm')}
+        confirmLabel={t('common.delete')}
+        onConfirm={async () => {
+          if (confirmDeleteId) {
+            await removeSession(confirmDeleteId)
+          }
+        }}
+      />
     </div>
   )
 }

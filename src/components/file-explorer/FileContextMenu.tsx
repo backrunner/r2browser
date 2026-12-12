@@ -1,4 +1,5 @@
 import React from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -51,6 +52,7 @@ export function FileContextMenu({
   onUpload,
   onRefresh,
 }: FileContextMenuProps) {
+  const { t } = useTranslation()
   const isMultipleSelected = !!file && selectedFiles.includes(file.key) && selectedFiles.length > 1
   const isFileSelected = file && selectedFiles.includes(file.key)
 
@@ -84,7 +86,7 @@ export function FileContextMenu({
               disabled={file?.type !== 'folder'}
             >
               <Icons.folderOpen className="mr-2 h-4 w-4" />
-              Open
+              {t('contextMenu.open')}
             </ContextMenuItem>
 
             <ContextMenuItem
@@ -92,7 +94,7 @@ export function FileContextMenu({
               disabled={file?.type !== 'file' || isMultipleSelected}
             >
               <Icons.eye className="mr-2 h-4 w-4" />
-              Preview
+              {t('contextMenu.preview')}
             </ContextMenuItem>
 
             <ContextMenuSeparator />
@@ -104,8 +106,9 @@ export function FileContextMenu({
               disabled={!canDownload}
             >
               <Icons.download className="mr-2 h-4 w-4" />
-              Download
-              {isMultipleSelected && ` (${selectedFiles.length} items)`}
+              {isMultipleSelected
+                ? t('contextMenu.downloadItems', { count: selectedFiles.length })
+                : t('contextMenu.download')}
             </ContextMenuItem>
 
             <ContextMenuSeparator />
@@ -117,8 +120,9 @@ export function FileContextMenu({
               }}
             >
               <Icons.copy className="mr-2 h-4 w-4" />
-              Copy
-              {isMultipleSelected && ` (${selectedFiles.length} items)`}
+              {isMultipleSelected
+                ? t('contextMenu.copyItems', { count: selectedFiles.length })
+                : t('contextMenu.copy')}
             </ContextMenuItem>
 
             <ContextMenuItem
@@ -128,8 +132,9 @@ export function FileContextMenu({
               }}
             >
               <Icons.move className="mr-2 h-4 w-4" />
-              Cut
-              {isMultipleSelected && ` (${selectedFiles.length} items)`}
+              {isMultipleSelected
+                ? t('contextMenu.cutItems', { count: selectedFiles.length })
+                : t('contextMenu.cut')}
             </ContextMenuItem>
 
             <ContextMenuItem
@@ -137,7 +142,7 @@ export function FileContextMenu({
               disabled={!hasClipboardContent}
             >
               <Icons.plus className="mr-2 h-4 w-4" />
-              Paste
+              {t('contextMenu.paste')}
             </ContextMenuItem>
 
             <ContextMenuSeparator />
@@ -147,7 +152,7 @@ export function FileContextMenu({
               disabled={isMultipleSelected}
             >
               <Icons.edit className="mr-2 h-4 w-4" />
-              Rename
+              {t('contextMenu.rename')}
             </ContextMenuItem>
 
             <ContextMenuItem
@@ -158,43 +163,51 @@ export function FileContextMenu({
               className="text-destructive focus:text-destructive"
             >
               <Icons.delete className="mr-2 h-4 w-4" />
-              Delete
-              {isMultipleSelected && ` (${selectedFiles.length} items)`}
+              {isMultipleSelected
+                ? t('contextMenu.deleteItems', { count: selectedFiles.length })
+                : t('contextMenu.delete')}
             </ContextMenuItem>
 
             <ContextMenuSeparator />
 
-            <ContextMenuSub>
-              <ContextMenuSubTrigger>
-                <Icons.moreHorizontal className="mr-2 h-4 w-4" />
-                More Actions
-              </ContextMenuSubTrigger>
-              <ContextMenuSubContent>
-                <ContextMenuItem onClick={onRefresh}>
-                  <Icons.refresh className="mr-2 h-4 w-4" />
-                  Refresh
-                </ContextMenuItem>
-                <ContextMenuItem
-                  onClick={() => file && onProperties?.(file)}
-                  disabled={isMultipleSelected || !onProperties}
-                >
-                  <Icons.info className="mr-2 h-4 w-4" />
-                  Properties
-                </ContextMenuItem>
-              </ContextMenuSubContent>
-            </ContextMenuSub>
+            {onProperties ? (
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>
+                  <Icons.moreHorizontal className="mr-2 h-4 w-4" />
+                  {t('common.moreActions')}
+                </ContextMenuSubTrigger>
+                <ContextMenuSubContent>
+                  <ContextMenuItem onClick={onRefresh}>
+                    <Icons.refresh className="mr-2 h-4 w-4" />
+                    {t('contextMenu.refresh')}
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    onClick={() => file && onProperties(file)}
+                    disabled={isMultipleSelected}
+                  >
+                    <Icons.info className="mr-2 h-4 w-4" />
+                    {t('contextMenu.properties')}
+                  </ContextMenuItem>
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+            ) : (
+              <ContextMenuItem onClick={onRefresh}>
+                <Icons.refresh className="mr-2 h-4 w-4" />
+                {t('contextMenu.refresh')}
+              </ContextMenuItem>
+            )}
           </>
         ) : (
           // Empty space context menu
           <>
             <ContextMenuItem onClick={onUpload}>
               <Icons.upload className="mr-2 h-4 w-4" />
-              Upload Files
+              {t('contextMenu.uploadFiles')}
             </ContextMenuItem>
 
             <ContextMenuItem onClick={onCreateFolder}>
               <Icons.folder className="mr-2 h-4 w-4" />
-              New Folder
+              {t('contextMenu.newFolder')}
             </ContextMenuItem>
 
             <ContextMenuSeparator />
@@ -204,14 +217,14 @@ export function FileContextMenu({
               disabled={!hasClipboardContent}
             >
               <Icons.plus className="mr-2 h-4 w-4" />
-              Paste
+              {t('contextMenu.paste')}
             </ContextMenuItem>
 
             <ContextMenuSeparator />
 
             <ContextMenuItem onClick={onRefresh}>
               <Icons.refresh className="mr-2 h-4 w-4" />
-              Refresh
+              {t('contextMenu.refresh')}
             </ContextMenuItem>
           </>
         )}

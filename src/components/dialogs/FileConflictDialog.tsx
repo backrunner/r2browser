@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import {
   Dialog,
   DialogContent,
@@ -43,6 +44,7 @@ export function FileConflictDialog({
   currentIndex,
   onResolve,
 }: FileConflictDialogProps) {
+  const { t, i18n } = useTranslation()
   const [applyToAll, setApplyToAll] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -71,22 +73,22 @@ export function FileConflictDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 select-none">
             <Icons.warning className="h-5 w-5 text-amber-500" />
-            File Already Exists
+            {t('conflict.title')}
           </DialogTitle>
           <DialogDescription className="pt-2 select-none">
             {hasMultiple && (
               <span className="text-xs text-muted-foreground mb-2 block">
-                Conflict {currentIndex + 1} of {conflicts.length} ({remaining} remaining)
+                {t('conflict.progress', { current: currentIndex + 1, total: conflicts.length, remaining })}
               </span>
             )}
-            A file with the name <strong>{conflict.existingFile.name}</strong> already exists in this location.
+            {t('conflict.description', { name: conflict.existingFile.name })}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-1">
           {/* Existing file info */}
           <div className="border-b pb-4">
-            <div className="text-xs font-medium text-muted-foreground mb-2">Existing file</div>
+            <div className="text-xs font-medium text-muted-foreground mb-2">{t('conflict.existingFile')}</div>
             <div className="flex items-start gap-3">
               <Icons.file className="h-5 w-5 text-muted-foreground flex-shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
@@ -96,7 +98,7 @@ export function FileConflictDialog({
                     <span>{formatFileSize(conflict.existingFile.size)}</span>
                   )}
                   {conflict.existingFile.lastModified && (
-                    <span>{formatDate(conflict.existingFile.lastModified)}</span>
+                    <span>{formatDate(conflict.existingFile.lastModified, i18n.resolvedLanguage)}</span>
                   )}
                 </div>
               </div>
@@ -105,7 +107,7 @@ export function FileConflictDialog({
 
           {/* Source file info */}
           <div className="border-b pb-4">
-            <div className="text-xs font-medium text-muted-foreground mb-2">File to upload</div>
+            <div className="text-xs font-medium text-muted-foreground mb-2">{t('conflict.newFile')}</div>
             <div className="flex items-start gap-3">
               <Icons.upload className="h-5 w-5 text-primary flex-shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
@@ -115,7 +117,7 @@ export function FileConflictDialog({
                     <span>{formatFileSize(conflict.sourceFile.size)}</span>
                   )}
                   {conflict.sourceFile.lastModified && (
-                    <span>{formatDate(conflict.sourceFile.lastModified)}</span>
+                    <span>{formatDate(conflict.sourceFile.lastModified, i18n.resolvedLanguage)}</span>
                   )}
                 </div>
               </div>
@@ -135,7 +137,7 @@ export function FileConflictDialog({
                 htmlFor="applyToAll"
                 className="text-sm text-muted-foreground cursor-pointer select-none"
               >
-                Apply to all {remaining} remaining conflicts
+                {t('conflict.applyToAll', { count: remaining })}
               </label>
             </div>
           )}
@@ -144,17 +146,17 @@ export function FileConflictDialog({
         {error && <p role="alert" className="text-sm text-destructive break-words">{error}</p>}
         <DialogFooter className="flex-col sm:flex-row gap-2">
           <Button disabled={pending} variant="outline" onClick={() => void handleResolve('cancel')} className="sm:mr-auto">
-            Cancel
+            {t('common.cancel')}
           </Button>
           <div className="flex flex-wrap gap-2">
             <Button disabled={pending} variant="outline" onClick={() => void handleResolve('skip')}>
-              Skip
+              {t('conflict.skip')}
             </Button>
             <Button disabled={pending} variant="outline" onClick={() => void handleResolve('rename')}>
-              Keep Both
+              {t('conflict.keepBoth')}
             </Button>
             <Button disabled={pending} variant="default" onClick={() => void handleResolve('overwrite')}>
-              Replace
+              {t('conflict.replace')}
             </Button>
           </div>
         </DialogFooter>
