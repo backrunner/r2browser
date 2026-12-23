@@ -75,7 +75,7 @@ pnpm run release --channel beta --version 0.1.1-beta.1 --dry-run
 ## CI 与产物
 
 1. 公开发版只接受已有 `vX.Y.Z` 或 `vX.Y.Z-beta.N` 标签，校验四处版本与标签一致。手动重跑通过 Actions → Release → Run workflow 的 `tag` 输入。
-2. 固定标签解析到的 commit，构建 macOS arm64/x86-64、Windows x86-64 NSIS、Linux x86-64 AppImage/deb/rpm。Tauri 2 使用 `.exe` / `.exe.sig`，不启用生成 `.nsis.zip` 的 v1 兼容模式。
+2. 固定标签解析到的 commit，构建 macOS arm64/x86-64、Windows x86-64 NSIS、Linux x86-64 AppImage/deb/rpm。两个 macOS 目标分别在对应架构的构建机上运行原生测试、签名和公证。Linux 从 appimage 目录按 `.AppImage.sig` 配对收集安装包，排除 linuxdeploy 等构建工具，缺失或存在多份签名包都会中止发布。Tauri 2 使用 `.exe` / `.exe.sig`，不启用生成 `.nsis.zip` 的 v1 兼容模式。
 3. 每个平台执行前端与 Rust 检查，生成签名更新产物；macOS 验证 codesign、Gatekeeper 和 stapled notarization，包括解压后的更新归档。
 4. 明确从安装包和 `.sig` 生成平台清单，不依赖 Tauri CLI 在 bundle 目录生成 `latest.json`。文件名包含版本和 target，避免两个 macOS 架构覆盖同名文件。
 5. 全矩阵成功后合并清单，要求四个平台齐全、签名存在、URL 指向本仓库的当前版本资产；实际验签并生成 `SHA256SUMS`；同时附带 `third-party-notices.mjs` 收集的依赖许可证、notice 文本与固定版本源码链接。
