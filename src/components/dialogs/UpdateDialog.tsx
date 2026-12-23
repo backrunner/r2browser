@@ -17,6 +17,7 @@ interface UpdateDialogProps {
   onOpenChange: (open: boolean) => void;
   status: UpdateStatus;
   onUpdate: () => void;
+  onOpenRelease: () => void;
   onCheckForUpdates: () => void;
 }
 
@@ -25,6 +26,7 @@ export function UpdateDialog({
   onOpenChange,
   status,
   onUpdate,
+  onOpenRelease,
   onCheckForUpdates,
 }: UpdateDialogProps) {
   const { t } = useTranslation();
@@ -33,6 +35,9 @@ export function UpdateDialog({
     ? `${Math.round(status.downloadProgress ?? 0)}%`
     : t('update.preparing');
 
+  const manual = status.updateInfo?.manualInstall;
+  const notes = status.updateInfo?.body;
+  const generatedNotes = notes?.startsWith('See https://github.com/');
   const description = status.error
     ? t('update.errorDesc')
     : status.checking
@@ -42,7 +47,7 @@ export function UpdateDialog({
         : status.readyToInstall
           ? t('update.readyDesc')
           : status.available
-            ? t('update.availableDesc', { channel: channelLabel })
+            ? t(manual ? 'update.manualDesc' : 'update.availableDesc', { channel: channelLabel })
             : t('update.upToDateDesc', { channel: channelLabel });
 
   return (
@@ -83,14 +88,19 @@ export function UpdateDialog({
             </div>
           )}
 
-          {status.updateInfo?.body && (
+          {status.available && !status.downloading && !status.readyToInstall && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                {t('update.releaseNotes')}
-              </p>
-              <p className="max-h-28 overflow-auto whitespace-pre-wrap text-sm text-muted-foreground">
-                {status.updateInfo.body}
-              </p>
+              {!manual && (
+                <Button variant="link" className="h-auto p-0" onClick={onOpenRelease}>
+                  {t('update.releaseNotes')}
+                  <Icons.externalLink className="ml-1 h-3.5 w-3.5" />
+                </Button>
+              )}
+              {notes && !generatedNotes && (
+                <p className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-sm text-muted-foreground">
+                  {notes}
+                </p>
+              )}
             </div>
           )}
 
@@ -113,7 +123,7 @@ export function UpdateDialog({
             <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
               <div className="flex items-start gap-2">
                 <Icons.alertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                <span>{status.error}</span>
+                <span className="min-w-0 break-words">{status.error === 'openReleaseFailed' ? t('update.openReleaseFailed') : status.error}</span>
               </div>
             </div>
           )}
@@ -144,8 +154,8 @@ export function UpdateDialog({
                 {t('common.cancel')}
               </Button>
               <Button onClick={onUpdate} className="flex items-center gap-2">
-                <Icons.download className="h-4 w-4" />
-                {t('update.downloadAndRestart')}
+                {manual ? <Icons.externalLink className="h-4 w-4" /> : <Icons.download className="h-4 w-4" />}
+                {t(manual ? 'update.openRelease' : 'update.downloadAndRestart')}
               </Button>
             </>
           ) : status.downloading ? (

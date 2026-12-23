@@ -53,6 +53,7 @@ pub struct UpdateMetadata {
     pub body: Option<String>,
     pub date: Option<String>,
     pub channel: String,
+    pub manual_install: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -144,6 +145,17 @@ fn accepts_update(
         && (prerelease.is_empty() || (matches!(channel, UpdateChannel::Beta) && beta))
 }
 
+fn manual_install_required() -> bool {
+    use tauri::utils::platform::bundle_type;
+    needs_package_manager(cfg!(target_os = "linux"), bundle_type())
+}
+
+fn needs_package_manager(linux: bool, bundle: Option<tauri::utils::config::BundleType>) -> bool {
+    // The generic linux-x86_64 updater entry is an AppImage. Never hand it to
+    // a package manager, even if the plugin falls back to the generic entry.
+    linux && !matches!(bundle, Some(tauri::utils::config::BundleType::AppImage))
+}
+
 fn format_update_date(update: &Update) -> Option<String> {
     update.date.and_then(|date| date.format(&Rfc3339).ok())
 }
@@ -193,6 +205,7 @@ pub async fn check_for_app_update(
         body: update.body.clone(),
         date: format_update_date(update),
         channel: channel.as_str().to_string(),
+        manual_install: manual_install_required(),
     });
 
     let mut updates = pending_update
@@ -209,6 +222,37 @@ pub async fn check_for_app_update(
 }
 
 #[tauri::command]
+pub fn open_update_release(
+    window: Window,
+    app: AppHandle,
+    pending_update: State<'_, PendingUpdateState>,
+    expected_version: String,
+) -> Result<(), String> {
+    use tauri_plugin_shell::ShellExt;
+    let version = {
+        let updates = pending_update
+            .updates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (_, update) = updates
+            .get(window.label())
+            .ok_or("Check for updates again.")?;
+        if update.version != expected_version {
+            return Err("The selected update has changed. Check for updates again.".into());
+        }
+        semver::Version::parse(&update.version).map_err(|_| "Invalid release version.")?
+    };
+    let repository = github_repository_slug()?;
+    #[allow(deprecated)]
+    app.shell()
+        .open(
+            format!("https://github.com/{repository}/releases/tag/v{version}"),
+            None,
+        )
+        .map_err(|_| "Could not open the release page.".to_string())
+}
+
+#[tauri::command]
 pub async fn download_and_install_app_update(
     window: Window,
     pending_update: State<'_, PendingUpdateState>,
@@ -220,6 +264,9 @@ pub async fn download_and_install_app_update(
         .operation
         .try_lock()
         .map_err(|_| "An update operation is already in progress.")?;
+    if manual_install_required() {
+        return Err("Install the matching Linux package manually.".into());
+    }
     if pending_update.installed.load(Ordering::SeqCst) {
         return Err("An update is already installed. Restart the application.".into());
     }
@@ -310,6 +357,16 @@ pub async fn restart_after_update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_appimage_can_self_update_on_linux() {
+        use tauri::utils::config::BundleType;
+        for package in [Some(BundleType::Deb), Some(BundleType::Rpm), None] {
+            assert!(needs_package_manager(true, package));
+        }
+        assert!(!needs_package_manager(true, Some(BundleType::AppImage)));
+        assert!(!needs_package_manager(false, None));
+    }
 
     #[test]
     fn channels_only_accept_newer_supported_versions() -> Result<(), semver::Error> {

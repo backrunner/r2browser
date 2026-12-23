@@ -16,8 +16,8 @@ use commands::{
     system_commands::*,
     task_commands::*,
     updater_commands::{
-        check_for_app_update, download_and_install_app_update, restart_after_update,
-        PendingUpdateState,
+        check_for_app_update, download_and_install_app_update, open_update_release,
+        restart_after_update, PendingUpdateState,
     },
     TaskStoreState,
 };
@@ -874,6 +874,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             get_storage_sync_status,
             set_storage_sync_enabled,
             check_for_app_update,
+            open_update_release,
             download_and_install_app_update,
             restart_after_update,
             // Task management commands
@@ -934,17 +935,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     logging::log_shutdown_info();
     Ok(())
 }
-// Window controls for custom, borderless title bar
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ProjectLink {
+    Github,
+    En,
+    Zh,
+}
+
 #[tauri::command]
-fn open_project_website(app: tauri::AppHandle) -> Result<(), String> {
+fn open_project_website(app: tauri::AppHandle, target: Option<ProjectLink>) -> Result<(), String> {
     use tauri_plugin_shell::ShellExt;
-    // This command accepts no URL from the webview and opens only the project.
+    // Older callers, including the error boundary, open the repository.
+    let url = match target.unwrap_or(ProjectLink::Github) {
+        ProjectLink::Github => "https://github.com/backrunner/r2browser",
+        ProjectLink::En => "https://r2browser.pwp.sh/",
+        ProjectLink::Zh => "https://r2browser.pwp.sh/zh/",
+    };
     #[allow(deprecated)]
     app.shell()
-        .open("https://github.com/backrunner/r2browser", None)
+        .open(url, None)
         .map_err(|error| error.to_string())
 }
 
+// Window controls for custom, borderless title bar
 #[tauri::command]
 fn window_minimize(window: tauri::Window) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())

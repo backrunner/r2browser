@@ -8,7 +8,7 @@ const deferred = () => { let resolve, reject; const promise = new Promise((a, b)
 const update = (channel = 'stable') => ({ channel, currentVersion: '1.0.0', version: channel === 'stable' ? '1.1.0' : '1.2.0-beta.1' })
 
 // Exercise the real hook with retained hook slots and controlled IPC completion.
-function harness(invoke) {
+function harness(invoke, timers, label = 'main') {
   let channel = 'stable', index = 0, effects = [], result
   const slots = [], cleanups = []
   const preferences = Object.assign(selector => selector({ updateChannel: channel }), { getState: () => ({ updateChannel: channel }) })
@@ -32,15 +32,15 @@ function harness(invoke) {
   const modules = {
     react,
     '@tauri-apps/api/core': { invoke },
-    '@tauri-apps/api/webviewWindow': { getCurrentWebviewWindow: () => ({ label: 'main', listen: async () => () => {} }) },
+    '@tauri-apps/api/webviewWindow': { getCurrentWebviewWindow: () => ({ label, listen: async () => () => {} }) },
     '../lib/logger': { logger },
     '../stores/app-store': { useAppStore: selector => selector({ appInfo: { version: '1.0.0' } }) },
     '../stores/preferences-store': { usePreferencesStore: preferences },
   }
-  const source = readFileSync(new URL('../src/hooks/use-updater.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.DEV', 'true')
+  const source = readFileSync(new URL('../src/hooks/use-updater.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.DEV', timers ? 'false' : 'true')
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const exports = {}
-  vm.runInNewContext(compiled, { exports, require: name => modules[name], setTimeout, clearTimeout })
+  vm.runInNewContext(compiled, { exports, require: name => modules[name], setTimeout, clearTimeout, ...timers })
   const render = () => { index = 0; result = exports.useUpdater(); const pending = effects; effects = []; pending.forEach(effect => effect()); return result }
   render()
   return { render, setChannel: next => { channel = next; render() }, dispose: () => cleanups.forEach(cleanup => cleanup?.()) }
@@ -89,4 +89,54 @@ test('Rust string errors reach the UI and a failed check can be retried', async 
   fail = false
   await hook.render().checkForUpdates()
   assert.equal(hook.render().status.available, true)
+})
+
+test('manual Linux releases open only the selected version without install or restart', async t => {
+  const calls = []
+  const hook = harness(async (command, args) => {
+    calls.push([command, args])
+    if (command === 'check_for_app_update') return { ...update(), manualInstall: true }
+  })
+  t.after(hook.dispose)
+  await hook.render().checkForUpdates()
+  await hook.render().updateAndRestart()
+  assert.deepEqual(calls.map(([command]) => command), ['check_for_app_update', 'open_update_release'])
+  assert.equal(calls[1][1].expectedVersion, '1.1.0')
+  assert.equal(hook.render().status.downloading, false)
+})
+
+test('only the main window schedules checks and stops when an update is available', async t => {
+  const timers = new Map()
+  const schedule = (fn, delay) => { timers.set(delay, fn); return delay }
+  const cancel = delay => timers.delete(delay)
+  const clock = { setTimeout: schedule, setInterval: schedule, clearTimeout: cancel, clearInterval: cancel }
+  let checks = 0
+  const check = async () => ++checks === 1 ? null : update()
+  const secondary = harness(check, clock, 'manager-test')
+  t.after(secondary.dispose)
+  assert.equal(timers.size, 0)
+  const main = harness(check, clock)
+  t.after(main.dispose)
+  timers.get(5000)()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(checks, 1)
+  timers.get(21600000)()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(main.render().status.available, true)
+  assert.equal(timers.size, 0)
+})
+
+test('release notes use the checked version only and ignore stale channel state', async t => {
+  const calls = []
+  const hook = harness(async (command, args) => {
+    if (command === 'check_for_app_update') return update()
+    calls.push([command, Object.keys(args), args.expectedVersion])
+  })
+  t.after(hook.dispose)
+  await hook.render().checkForUpdates()
+  const checked = hook.render()
+  await checked.openRelease()
+  hook.setChannel('beta')
+  await checked.openRelease()
+  assert.deepEqual(calls, [['open_update_release', ['expectedVersion'], '1.1.0']])
 })

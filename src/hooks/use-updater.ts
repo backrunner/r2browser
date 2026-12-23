@@ -12,6 +12,7 @@ interface UpdateInfo {
   version: string
   body?: string | null
   date?: string | null
+  manualInstall: boolean
   channel: UpdateChannel
 }
 
@@ -197,10 +198,26 @@ export function useUpdater() {
     }
   }, [appInfo?.version, updateChannel])
 
+  const openRelease = useCallback(async () => {
+    const update = status.updateInfo
+    if (!update || operation.current || installed.current ||
+        update.channel !== usePreferencesStore.getState().updateChannel) return
+    try {
+      await invoke('open_update_release', { expectedVersion: update.version })
+    } catch {
+      setStatus(prev => prev.updateInfo === update ? { ...prev, error: 'openReleaseFailed' } : prev)
+    }
+  }, [status.updateInfo])
+
   const downloadAndInstall = useCallback(async () => {
     if (operation.current || installed.current) return false
     if (!status.updateInfo || status.updateInfo.channel !== usePreferencesStore.getState().updateChannel) {
       logger.error('No update available to install')
+      return false
+    }
+
+    if (status.updateInfo.manualInstall) {
+      await openRelease()
       return false
     }
 
@@ -240,7 +257,7 @@ export function useUpdater() {
     } finally {
       operation.current = null
     }
-  }, [status.channel, status.updateInfo])
+  }, [openRelease, status.channel, status.updateInfo])
 
   const installAndRestart = useCallback(async () => {
     try {
@@ -264,19 +281,24 @@ export function useUpdater() {
   }, [downloadAndInstall, installAndRestart])
 
   useEffect(() => {
-    if (import.meta.env.DEV) {
+    if (import.meta.env.DEV || status.available || status.readyToInstall) {
       return
     }
 
     // Only the original window checks automatically; other windows use the explicit action.
     if (getCurrentWebviewWindow().label !== 'main') return
     const timer = setTimeout(() => { void checkForUpdates(true) }, 5000)
-    return () => clearTimeout(timer)
-  }, [checkForUpdates])
+    const interval = setInterval(() => { void checkForUpdates(true) }, 6 * 60 * 60 * 1000)
+    return () => {
+      clearTimeout(timer)
+      clearInterval(interval)
+    }
+  }, [checkForUpdates, status.available, status.readyToInstall])
 
   return {
     status,
     checkForUpdates,
+    openRelease,
     downloadAndInstall,
     installAndRestart,
     updateAndRestart,

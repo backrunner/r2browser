@@ -30,6 +30,15 @@ interface SettingsDialogProps {
 export function SettingsDialog({ open, onOpenChange, onCheckForUpdates }: SettingsDialogProps) {
   const { t, i18n } = useTranslation()
   const { theme, setTheme } = useTheme()
+
+  const openProjectLink = async (target: 'github' | 'en' | 'zh') => {
+    try {
+      await invoke('open_project_website', { target })
+    } catch (error) {
+      toast({ title: t('common.error'), description: String(error), variant: 'destructive' })
+    }
+  }
+
   const {
     appInfo,
     currentSession,
@@ -297,13 +306,14 @@ export function SettingsDialog({ open, onOpenChange, onCheckForUpdates }: Settin
               </SettingsSection>
               <SettingsSection title={t('settings.openSource')}>
                 <p className="text-sm text-muted-foreground">{t('settings.openSourceDescription')}</p>
-                <Button variant="outline" size="sm" onClick={async () => {
-                  try {
-                    await invoke('open_project_website')
-                  } catch (error) {
-                    toast({ title: t('common.error'), description: String(error), variant: 'destructive' })
-                  }
-                }}>{t('settings.viewOnGithub')}<Icons.externalLink className="ml-2 h-3.5 w-3.5" /></Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={() => void openProjectLink(i18n.resolvedLanguage === 'zh' ? 'zh' : 'en')}>
+                    {t('settings.website')}<Icons.externalLink className="ml-2 h-3.5 w-3.5" />
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => void openProjectLink('github')}>
+                    {t('settings.viewOnGithub')}<Icons.externalLink className="ml-2 h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </SettingsSection>
             </TabsContent>
           </div>

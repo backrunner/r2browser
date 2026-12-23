@@ -21,7 +21,7 @@ function AppContent() {
   const initStartedRef = useRef(false)
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { status, checkForUpdates, installAndRestart, updateAndRestart } = useUpdater()
+  const { status, checkForUpdates, openRelease, installAndRestart, updateAndRestart } = useUpdater()
   useAppSync()
   const { initializeApp, isInitialized, sessionRevision, setCurrentSession, navigateToPath } = useAppStore(useShallow(state => ({
     initializeApp: state.initializeApp,
@@ -160,6 +160,7 @@ function AppContent() {
           onOpenChange={setUpdateDialogOpen}
           status={status}
           onUpdate={handleUpdate}
+          onOpenRelease={openRelease}
           onCheckForUpdates={handleCheckForUpdates}
         />
       </ErrorBoundary>
