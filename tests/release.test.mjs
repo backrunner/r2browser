@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { compareVersions, releaseMetadata, TARGETS, validateManifest, validateVersions } from '../scripts/release-utils.mjs'
+import { compareVersions, distributionPolicy, releaseMetadata, TARGETS, validateManifest, validateVersions } from '../scripts/release-utils.mjs'
 import { computeNextVersion } from '../scripts/release.mjs'
 
 const root = resolve(import.meta.dirname, '..')
@@ -47,6 +47,16 @@ test('channel advancement compares numerically and promotes beta to stable', () 
   assert.throws(() => computeNextVersion('1.2.3', { channel: 'stable', version: '1.3.0-beta.1' }))
 })
 
+test('Homebrew tracks public beta until stable and never follows drafts or older reruns', () => {
+  const published = [{ tag_name: 'updater-beta' }, { tag_name: 'v1.0.0-beta.10' }, { tag_name: 'v1.0.0', draft: true }]
+  assert.equal(distributionPolicy('1.0.0-beta.9', published).updateTap, false)
+  assert.deepEqual(distributionPolicy('1.0.0-beta.11', published), { updateTap: true, makeLatest: false })
+  published.push({ tag_name: 'v1.0.0' })
+  assert.deepEqual(distributionPolicy('1.1.0-beta.1', published), { updateTap: false, makeLatest: false })
+  assert.deepEqual(distributionPolicy('0.9.0', published), { updateTap: false, makeLatest: false })
+  assert.deepEqual(distributionPolicy('1.0.1', published), { updateTap: true, makeLatest: true })
+})
+
 test('build artifacts yield a complete signed manifest without architecture collisions', t => {
   const dir = fixture(t)
   const output = join(dir, 'output')
@@ -63,6 +73,12 @@ test('build artifacts yield a complete signed manifest without architecture coll
   const manifest = JSON.parse(readFileSync(join(dir, 'latest.json')))
   validateManifest(manifest, { version, repository: env.GITHUB_REPOSITORY })
   assert.notEqual(manifest.platforms['darwin-aarch64'].url, manifest.platforms['darwin-x86_64'].url)
+  const swapped = structuredClone(manifest)
+  swapped.platforms['darwin-aarch64-app'].url = swapped.platforms['darwin-x86_64'].url
+  assert.throws(() => validateManifest(swapped), /Invalid versioned asset URL/)
+  const mismatched = structuredClone(manifest)
+  mismatched.platforms['linux-x86_64-appimage'].signature = 'different'
+  assert.throws(() => validateManifest(mismatched), /Conflicting signatures/)
   const incomplete = structuredClone(manifest)
   delete incomplete.platforms['linux-x86_64']
   assert.throws(() => validateManifest(incomplete), /Missing platform/)
@@ -102,12 +118,16 @@ if (args[0] === 'api' && args[1] === releases) {
   throw new Error('Unexpected release operation: ' + args.join(' '));
 }
 `, { mode: 0o755 })
-    const draftEnv = { ...env, PATH: `${bin}:${env.PATH}`, RELEASE_DRAFT_ONLY: 'true', RELEASE_SHA: sha, MOCK_RELEASE_STATE: state }
+    const draftEnv = { ...env, GITHUB_OUTPUT: join(dir, 'outputs'), PATH: `${bin}:${env.PATH}`, RELEASE_DRAFT_ONLY: 'true', RELEASE_SHA: sha, MOCK_RELEASE_STATE: state }
     execFileSync(process.execPath, ['scripts/publish-release.mjs', output], { cwd: root, env: draftEnv })
     const { release, assets } = JSON.parse(readFileSync(state, 'utf8'))
     assert.equal(release.target_commitish, sha)
     assert.equal(release.draft, true)
     assert.ok(assets.some(asset => asset.name === 'SHA256SUMS'))
+    const missing = join(output, `R2-Browser_${version}_aarch64-apple-darwin.dmg`)
+    rmSync(missing)
+    const failure = spawnSync(process.execPath, ['scripts/publish-release.mjs', output], { cwd: root, env: draftEnv })
+    assert.match(failure.stderr.toString(), /Missing or empty installer/)
     rmSync(join(output, 'latest.json'))
   }
 

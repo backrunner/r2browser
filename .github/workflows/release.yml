@@ -196,6 +196,8 @@ jobs:
 
   publish:
     needs: [prepare, build]
+    outputs:
+      update_tap: ${{ steps.publication.outputs.update_tap }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -217,6 +219,7 @@ jobs:
       - name: Validate complete platform manifest
         run: node scripts/merge-updater-manifest.mjs --input release-artifacts --output release-artifacts/latest.json
       - name: Verify signatures and upload release
+        id: publication
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_DRAFT_ONLY: ${{ inputs.draft_only && 'true' || 'false' }}
@@ -224,6 +227,7 @@ jobs:
 
   update-homebrew-tap:
     name: Update Homebrew tap
+    if: ${{ !inputs.draft_only && needs.publish.outputs.update_tap == 'true' }}
     needs: [prepare, publish]
     runs-on: ubuntu-24.04
     permissions:
@@ -254,11 +258,11 @@ jobs:
             url "https://github.com/backrunner/r2browser/releases/download/v#{version}/R2-Browser_#{version}_#{arch}-apple-darwin.dmg"
             name "R2 Browser"
             desc "Storage bucket browser for Cloudflare R2 and S3-compatible object storage"
-            homepage "https://github.com/backrunner/r2browser"
+            homepage "https://r2browser.pwp.sh/"
 
             livecheck do
               url :url
-              regex(/^v?(\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?)$/i)
+              regex(/^v?(\d+(?:\.\d+)+(?:-beta\.\d+)?)$/i)
               strategy :github_releases
             end
 

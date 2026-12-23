@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { compareVersions, releaseMetadata, validateManifest, walk } from './release-utils.mjs'
+import { compareVersions, distributionPolicy, installerNames, releaseMetadata, validateManifest, walk } from './release-utils.mjs'
 
 const directory = process.argv[2] ?? 'release-artifacts'
 const { tag, version, channel } = releaseMetadata(process.env.RELEASE_TAG)
@@ -29,6 +29,10 @@ const manifest = validateManifest(JSON.parse(readFileSync(manifestPath, 'utf8'))
 const files = walk(directory).filter(file => !basename(file).startsWith('manifest-') && basename(file) !== 'SHA256SUMS')
 const byName = new Map(files.map(file => [basename(file), file]))
 if (byName.size !== files.length) throw new Error('Duplicate release asset names')
+
+for (const name of installerNames(version)) {
+  if (!byName.has(name) || !statSync(byName.get(name)).size) throw new Error(`Missing or empty installer: ${name}`)
+}
 
 // Verify the actual updater bytes against the public key embedded in the app.
 // A present .sig alone does not prove the CI secret matches that key.
@@ -63,13 +67,18 @@ const pointers = channels.map(name => {
   const previous = release ? readRemoteManifest(release) : null
   return { name, release, advance: !previous || compareVersions(version, previous.version) > 0 }
 })
-const stable = existing.filter(item => !item.draft && /^v\d+\.\d+\.\d+$/.test(item.tag_name))
-const makeLatest = channel === 'stable' && stable.every(item => compareVersions(version, item.tag_name.slice(1)) >= 0)
+const { makeLatest, updateTap } = distributionPolicy(version, existing)
 let release = existing.find(item => item.tag_name === tag)
 if (release && !release.draft) {
   if (draftOnly) throw new Error(`${tag} is already published; a draft cannot replace it.`)
   const remote = readRemoteManifest(release)
   if (JSON.stringify(remote) !== JSON.stringify(manifest)) throw new Error(`${tag} is already published with different metadata; immutable releases cannot be overwritten.`)
+  const remoteAssets = new Map(assets(release.id).map(asset => [asset.name, asset]))
+  for (const file of files) {
+    const asset = remoteAssets.get(basename(file))
+    const digest = createHash('sha256').update(readFileSync(file)).digest('hex')
+    if (asset?.digest !== `sha256:${digest}`) throw new Error(`Cannot confirm immutable release asset: ${basename(file)}`)
+  }
   console.log(`${tag} is already published; retrying channel publication only.`)
 } else {
   if (!release) {
@@ -106,4 +115,8 @@ for (const pointer of pointers) {
     gh('api', '-X', 'PATCH', `${endpoint}/${pointer.release.id}`, '-F', 'prerelease=true', '-f', 'make_latest=false')
   }
   console.log(`Published ${version} to ${pointer.name}.`)
+}
+
+if (updateTap && !draftOnly && process.env.GITHUB_OUTPUT) {
+  appendFileSync(process.env.GITHUB_OUTPUT, 'update_tap=true\n')
 }
