@@ -111,3 +111,5 @@ git diff --check
 发布工作流和脚本改动需要运行 `actionlint`、`pnpm run test`，并使用 `release --dry-run` 验证不会产生发布副作用。发布规则详见 `docs/releases.md`。安全审查使用 `pnpm audit --prod` 与 `cargo audit`，已知未解决项必须记录于 SECURITY.md，不以构建通过代替安全验收。默认 S3 HTTPS client 使用当前 SDK 的 `default-https-client`；不要重新启用引入旧 hyper/rustls 的 `rustls` 特性。
 
 工程回归包含队列并发调整、预览实际字节限制、分页和会话竞态、脚本失败退出、原子写入、密钥初始化与迁移、断点源文件一致性以及真实 SDK 对本地 HTTP fixture 的条件请求。浏览器 10,000 条合成对象验证只能证明 UI 路径可用，不能作为远端存储吞吐或原生 Webview 性能认证。
+
+官网使用独立的 `website/pnpm-lock.yaml`。在 `website/` 运行 `pnpm install --frozen-lockfile`、`pnpm run deploy:check` 和 `pnpm run test:browser`。首次测试安装 `pnpm exec playwright install --only-shell chromium`。下载数据的单元和浏览器测试使用模拟上游，公开发行物可用 `pnpm run verify:downloads` 下载并验签，需要 minisign。桌面 UI 变更后用 `pnpm run capture:app` 更新中英文及明暗主题截图，核对后与源码一起提交。根目录 ESLint 仅覆盖桌面项目。

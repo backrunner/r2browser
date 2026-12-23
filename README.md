@@ -9,7 +9,8 @@
     <img src="https://img.shields.io/badge/platforms-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-18181b" alt="macOS, Windows and Linux" />
   </p>
   <p>
-    <a href="https://github.com/backrunner/r2browser/releases">Downloads</a> ·
+    <a href="https://r2browser.pwp.sh/">Website</a> ·
+    <a href="https://r2browser.pwp.sh/#download">Downloads</a> ·
     <a href="#getting-started">Getting started</a> ·
     <a href="CONTRIBUTING.md">Contributing</a> ·
     <a href="docs/releases.md">Release guide / 发版指南</a>
@@ -32,7 +33,7 @@
 
 ## Install
 
-Use the **versioned releases** on [GitHub Releases](https://github.com/backrunner/r2browser/releases). Releases named `updater-stable` and `updater-beta` contain machine-managed update metadata, not installers. If no versioned release is available yet, [build from source](#development).
+[Download R2 Browser](https://r2browser.pwp.sh/#download) for your platform, or use the **versioned releases** on [GitHub Releases](https://github.com/backrunner/r2browser/releases). Releases named `updater-stable` and `updater-beta` contain machine-managed update metadata, not installers. If no versioned release is available yet, [build from source](#development).
 
 | Platform | Installer | Architecture |
 | --- | --- | --- |
@@ -69,7 +70,11 @@ Choose an update channel in **Settings → About**. New beta installations defau
 - **Stable** receives versions such as `1.2.0`.
 - **Beta** receives versions such as `1.3.0-beta.1`, and newer stable versions when they are published.
 
-The main window checks after startup. You can also check manually. Downloads and installation require your action; pause transfers in every window before installing or restarting. Switching back to stable never downgrades an installed beta: it waits for a newer stable release. Both channels use the same application and configuration directory.
+The main window checks after startup and every six hours until an update is available. You can also check manually. Downloads and installation require your action; pause transfers in every window before installing or restarting. Switching back to stable never downgrades an installed beta: it waits for a newer stable release. Both channels use the same application and configuration directory.
+
+## Website
+
+The [official website](https://r2browser.pwp.sh/) includes screenshots captured from the app, [English guides](https://r2browser.pwp.sh/docs/), [Chinese guides](https://r2browser.pwp.sh/docs/zh/) and a download catalogue. See [website development](website/README.md) to refresh the screenshots or verify a live release. It reads the same public stable and beta manifests as the desktop updater. To preview locally, run `pnpm install --frozen-lockfile` and `pnpm dev` in `website/`.
 
 ## Development
 

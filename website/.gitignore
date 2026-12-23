@@ -1,0 +1,8 @@
+.svelte-kit/
+.svedocs/
+.wrangler/
+.dev.vars*
+static/og/
+static/_svedocs/
+test-results/
+playwright-report/

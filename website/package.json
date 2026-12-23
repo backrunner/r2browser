@@ -1,0 +1,48 @@
+{
+  "name": "r2browser-website",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "svedocs dev",
+    "build": "svedocs build --mode static --no-og",
+    "preview": "wrangler dev --local --port 48741",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p tsconfig.worker.json",
+    "check:docs": "svedocs check --translations --strict",
+    "test": "node --test tests/*.test.mjs",
+    "test:browser": "playwright test",
+    "deploy:check": "pnpm check && pnpm check:docs && pnpm test && pnpm build && wrangler deploy --dry-run",
+    "deploy": "pnpm deploy:check && wrangler deploy",
+    "capture:app": "pnpm --dir .. run build && node scripts/capture-app.mjs",
+    "verify:downloads": "node scripts/verify-downloads.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "@fortawesome/free-brands-svg-icons": "^7.3.1",
+    "@lucide/svelte": "^1.0.0",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.4.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "svedocs": "0.5.0",
+    "svelte": "^5.59.2",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260701.0",
+    "@playwright/test": "^1.63.0",
+    "@types/node": "^26.6.11",
+    "svedocs-cli": "0.5.0",
+    "svelte-check": "^4.7.8",
+    "typescript": "^6.0.3",
+    "wrangler": "4.173.1"
+  },
+  "engines": {
+    "node": ">=22.17.0"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "packageManager": "pnpm@12.14.0"
+}

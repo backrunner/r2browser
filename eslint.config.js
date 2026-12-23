@@ -7,7 +7,7 @@ import tsParser from '@typescript-eslint/parser'
 
 export default [
   {
-    ignores: ['dist', 'src-tauri', '.history'],
+    ignores: ['dist', 'website', 'src-tauri', '.history'],
   },
   {
     files: ['**/*.{ts,tsx}'],

@@ -105,3 +105,15 @@ pnpm run release --channel beta --version 0.1.1-beta.1 --dry-run
 - 切换 stable/beta、检查失败后重试；验证有活动传输时不能安装，错误签名无法安装。
 - Linux AppImage 更新与 deb/rpm 手动升级；macOS Intel 和 Apple Silicon 分别安装验证。
 - 重新运行依赖与密钥审计，确认 [开源准备评估](open-source-readiness.md) 中的未完成项。
+
+## 官网与 Homebrew 分发
+
+[官网下载页](https://r2browser.pwp.sh/zh/#download)使用独立的 [Svedocs 站点](../website/README.md)。站点和客户端共用上述渠道清单。只有指针指向的公开版本且六种安装包、`SHA256SUMS`、`latest.json` 齐全时，官网才会展示下载链接。稳定版尚未发布时，可直接展示明确标记的测试版。稳定版接口出错时不会把测试版当作稳定版。新版本无需重新部署网站。发布后应检查 `/api/releases` 的两个渠道、对应版本号、文件名、大小与校验文件。边缘缓存最长五分钟，浏览器最长一分钟。若上游不可用，页面会注明使用了缓存数据。
+
+发布后在 `website/` 运行 `pnpm run verify:downloads`。该命令通过 Chromium 读取线上中英文下载页，核对渠道清单、版本说明和文件名，实际下载各安装包及更新归档，检查大小、SHA-256 和四个平台的更新签名。需要安装 minisign 和 Playwright Chromium。遇到刚切换的渠道与缓存不一致时，等缓存到期后复测。
+
+发布脚本在合并清单时校验平台与目标文件名及安装器别名。在上传之前还要求两个 DMG、一个 EXE、一个 AppImage、一个 DEB 和一个 RPM 均存在且非空。重跑已公开版本时需要相同清单与 GitHub 上可核对的资产摘要。校验失败时请检查原始构建产物，禁止覆盖公开版本。
+
+Homebrew cask 在首次正式发布之前跟随最新公开测试版，之后仅跟随最新正式版。草稿与旧版本重跑不会推进 cask。将 `HOMEBREW_TAP_TOKEN` 配置为有目标 tap 写入权限的 Actions secret，默认目标为 `backrunner/homebrew-tap`，可通过 `HOMEBREW_TAP_REPO` 覆盖。缺少令牌时保留生成的 cask artifact 并跳过推送。
+
+新客户端主窗口在启动五秒后检查，此后每六小时复查，已有待处理更新时停止定时检查。Linux 仅 AppImage 可由应用安装，DEB、RPM 与未识别的 Linux 安装方式收到更新提示后打开对应版本的 GitHub 页面，由用户安装匹配的软件包。该动作不触发自动重启。

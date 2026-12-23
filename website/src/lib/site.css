@@ -1,0 +1,146 @@
+/* Match the neutral surfaces and selection states in src/styles/globals.css.
+   Portalled controls such as search also need the tokens on the document. */
+:root, html .sd-root {
+  --sd-bg: #fff;
+  --sd-panel: #fff;
+  --sd-ink: #18181b;
+  --sd-muted: #5e5e67;
+  --sd-line: #e5e5e9;
+  --sd-accent: #b34309;
+  --sd-radius: 12px;
+  --soft: #f4f4f5;
+  --frame-line: #18181b2b;
+  --shadow: 0 1px 2px #09090b0a, 0 2px 5px #09090b07;
+  --lift: 0 2px 4px #09090b09, 0 6px 18px #09090b12;
+  --window-shadow: 0 2px 5px #09090b0a, 0 8px 22px -8px #09090b1c, 0 30px 70px -24px #27272a38;
+  --sd-search-radius: 18px;
+  --sd-search-backdrop-bg: #18181b40;
+  --sd-search-backdrop-blur: 6px;
+}
+:root[data-theme="dark"], :root[data-theme="dark"] .sd-root {
+  --sd-bg: #161618;
+  --sd-panel: #202023;
+  --sd-line: #36363a;
+  --sd-ink: #fafafa;
+  --sd-muted: #b3b3bc;
+  --sd-accent: #ff9856 !important;
+  --frame-line: #ffffff30;
+  --soft: #2c2c30;
+  --shadow: 0 1px 4px #0003;
+  --lift: 0 3px 12px #0003;
+  --window-shadow: 0 2px 6px #0003, 0 12px 30px -8px #0005, 0 30px 70px -24px #0008;
+  --sd-search-backdrop-bg: #09090b90;
+}
+html { -webkit-font-smoothing:antialiased }
+html:has(dialog[open]) { overflow:hidden }
+html .sd-root { background:var(--sd-bg) }
+html :is(.sd-root, .sd-search-dialog) :focus-visible:not(input) {
+  outline:2px solid var(--sd-accent);
+  outline-offset:3px;
+}
+.landing a { text-decoration:none; color:inherit }
+
+/* Shared title bar, language chooser and search */
+html .sd-topbar {
+  padding-inline:max(4vw, (100vw - 1220px)/2);
+  background:color-mix(in srgb,var(--sd-bg) 90%,transparent);
+  backdrop-filter:saturate(150%) blur(16px);
+}
+html .sd-brand { font-size:18px; letter-spacing:-.04em; gap:8px; font-weight:670 }
+html .sd-brand-logo { width:34px; height:34px }
+html .sd-topbar :is(.sd-search-trigger,.sd-scope-trigger,.sd-theme-toggle,.sd-menu-button,.sd-mobile-search-button) {
+  border-radius:10px; border-color:transparent; background:none; color:var(--sd-muted);
+  transition:background .16s, color .16s, box-shadow .16s;
+}
+html .sd-topbar .sd-search-trigger { font-size:14px; background:var(--soft) }
+html .sd-search-trigger kbd { border-radius:5px; background:var(--sd-panel); box-shadow:0 1px 1px #18181b0a }
+html .sd-topbar :is(.sd-scope-trigger,.sd-theme-toggle,.sd-menu-button,.sd-mobile-search-button):hover,
+html .sd-topbar .sd-scope-menu.sd-open .sd-scope-trigger { background:var(--soft); color:var(--sd-ink) }
+html .sd-topbar .sd-search-trigger:hover { border-color:var(--sd-line); box-shadow:var(--shadow); color:var(--sd-ink) }
+html .sd-topbar .sd-scope-options { border-radius:13px; box-shadow:var(--lift) }
+html .sd-scope-options a, html .sd-search-results a, html .sd-search-close { border-radius:10px }
+html .sd-scope-options a:is(:hover,[aria-checked=true]), html .sd-search-results a:is(:hover,.sd-active) {
+  background:var(--soft); border-color:transparent;
+}
+html .sd-search-dialog { box-shadow:var(--window-shadow); font-family:var(--font-sans) }
+html .sd-search-close:hover { background:var(--soft) }
+html .sd-search-results p { line-height:1.65; margin-top:3px }
+html .sd-search-results a.sd-active span { color:var(--sd-accent) }
+
+/* Keep the framework's sidebar scrolling and active TOC indicator. */
+html .sd-root :is(.sd-doc,.sd-page) { border:0; background:none }
+html .sd-doc-header, html .sd-page-hero { padding:1rem 0 1.7rem }
+html .sd-doc-eyebrow { font-size:13px; letter-spacing:0; text-transform:none; font-weight:550 }
+html .sd-doc-eyebrow-mark, html .sd-doc-header-rule, html .sd-kicker-mark,
+html .sd-sidebar-link.sd-active::after, html .sd-prev-next::before, html .sd-prev-next span i { display:none }
+html .sd-root :is(.sd-page,.sd-doc) h1 { font-size:clamp(30px,3vw,42px); letter-spacing:-.04em; line-height:1.2; font-weight:650 }
+html .sd-root .sd-prose h2 { font-size:clamp(22px,1.9vw,26px); border:none; padding:0; margin:1.6em 0 .6em; font-weight:630; letter-spacing:-.025em }
+html .sd-root :is(h2,h3)[id] { scroll-margin-top:92px }
+html .sd-root .sd-prose :is(p,li) { line-height:1.8 }
+html .sd-doc-header p.sd-doc-lede, html .sd-page-hero p:last-child { font-size:17px; margin-top:14px }
+html :is(.sd-sidebar,.sd-mobile-docnav) a.sd-sidebar-link { padding:10px 13px; color:var(--sd-muted); border-radius:10px; font-size:14px }
+html :is(.sd-sidebar,.sd-mobile-docnav) a.sd-sidebar-link:hover { color:var(--sd-ink); background:var(--soft) }
+html :is(.sd-sidebar,.sd-mobile-docnav) a.sd-sidebar-link.sd-active {
+  background:var(--soft); color:var(--sd-ink); font-weight:600; box-shadow:none;
+}
+html .sd-toc-title { font-size:13px; color:var(--sd-ink); letter-spacing:0; text-transform:none }
+html .sd-toc .sd-toc-link { border-radius:7px; font-size:13.5px; padding:6px 9px }
+html .sd-toc .sd-toc-link:hover { background:var(--soft) }
+html .sd-root .sd-prose .sd-table-scroll, html .sd-root .sd-prose .sd-code {
+  border-radius:12px; box-shadow:var(--shadow); border:1px solid var(--sd-line);
+}
+html .sd-root .sd-prose thead th { background:var(--soft) }
+html .sd-root .sd-prose :is(th,td) code { background:var(--soft); color:var(--sd-ink); border-color:var(--sd-line); border-radius:6px }
+html .sd-root .sd-doc-footer { border-top:0; padding:0; margin-top:3rem }
+html .sd-doc-footer .sd-prev-next {
+  border-radius:14px; box-shadow:var(--shadow); transition:box-shadow .18s, transform .18s;
+}
+html .sd-doc-footer .sd-prev-next:hover { border-color:var(--frame-line); transform:translateY(-2px); box-shadow:var(--lift) }
+html .sd-prev-next span { text-transform:none; letter-spacing:0; font-size:13px }
+html .sd-prev-next strong { font-size:16px; font-weight:580 }
+html .sd-footer {
+  width:min(92%,1220px); border-top:1px solid var(--sd-line); flex-wrap:wrap; font-size:14px; padding-inline:0;
+}
+html .sd-footer nav { display:flex; flex:0 1 auto; margin-left:0 }
+html .sd-footer nav a,html .sd-footer nav a:last-child { display:inline-flex; background:none; color:inherit; border:none; padding:2px 4px }
+html .sd-footer nav a:hover { color:var(--sd-accent) }
+@media (min-width:981px) {
+  html .sd-topbar-tools { gap:12px }
+  html .sd-topbar .sd-search-trigger { width:210px }
+  html .sd-brand { margin-right:3vw }
+  html .sd-doc-shell {
+    width:min(92%,1220px); grid-template-columns:minmax(165px,18%) minmax(0,1fr) minmax(155px,16%);
+    gap:clamp(25px,4vw,65px); padding:42px 0 62px;
+  }
+  html .sd-doc { padding:0 }
+  html .sd-doc .sd-doc-header { padding-top:6px }
+  html .sd-sidebar, html .sd-toc { top:100px; max-height:calc(100dvh - 124px) }
+}
+@media (max-width:980px) {
+  html .sd-topbar .sd-topbar-menu { border-radius:0 0 16px 16px; box-shadow:var(--lift) }
+  html .sd-topbar-menu .sd-topnav a, html .sd-mobile-toc, html .sd-mobile-toc-panel { border-radius:10px }
+  html .sd-topbar-menu .sd-topnav a:hover { background:var(--soft) }
+  html .sd-mobile-toc-panel { box-shadow:var(--lift) }
+  html .sd-doc-shell .sd-doc { padding-inline:0 }
+}
+@media (max-width:550px) {
+  html .sd-brand { font-size:16px; margin-right:0 }
+  html .sd-brand-logo { width:30px; height:30px }
+  html .sd-footer nav { gap:10px }
+  html .sd-footer nav a, html .sd-footer nav a:last-child { padding-inline:0 }
+}
+@media (prefers-reduced-motion:reduce) {
+  html { scroll-behavior:auto }
+  .sd-root *, .sd-search-dialog * { transition:none!important; animation:none!important }
+  html .sd-doc-footer .sd-prev-next:hover, .landing *:hover { transform:none!important }
+}
+html .sd-root .sd-prose > h2:first-child { margin-top:0 }
+html .sd-root .sd-code-copy { border-radius:7px }
+@media (max-width:980px) {
+  html .sd-topbar .sd-topbar-menu { grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:9px }
+  html .sd-topbar-menu :is(.sd-topbar-tools,.sd-topnav,.sd-mobile-docnav) { grid-column:1/-1 }
+  html .sd-topbar-menu .sd-topnav { padding:8px 0 }
+  html .sd-topbar-menu .sd-topnav a { border:0; padding:10px 13px }
+  html .sd-topbar-menu .sd-socialnav a { border:0; border-radius:10px; padding:10px 13px; color:var(--sd-ink) }
+  html .sd-topbar-menu .sd-socialnav a:hover { background:var(--soft) }
+}

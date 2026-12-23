@@ -1,0 +1,8 @@
+allowBuilds:
+  esbuild: true
+  sharp: true
+  workerd: true
+# Transitive ranges in satori and the Markdown math plugins predate these fixes.
+overrides:
+  'fflate@>=0.7.0 <0.7.5': 0.7.5
+  'katex@>=0.11.0 <0.18.2': 0.19.1

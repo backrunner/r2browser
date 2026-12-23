@@ -75,7 +75,7 @@ src-tauri/
 - `components/welcome`: profile、bucket、session 表单和列表。
 - `components/file-explorer`: 文件列表、虚拟列表、右键菜单、搜索过滤、排序控制。
 - `components/dialogs`: 上传、预览、重命名、删除、设置、CORS、冲突处理等 modal。
-- 设置中的项目链接通过固定目标的 `open_project_website` Rust command 打开；前端不能传入任意 URL，不增加通用 shell 权限。
+- 设置中的项目链接通过 `open_project_website` Rust command 打开，固定目标仅限中英文官网和 GitHub 仓库，默认打开仓库；前端不能传入任意 URL，不增加通用 shell 权限。
 
 ## 文件列表数据流
 
@@ -211,3 +211,7 @@ FileContextMenu / toolbar
 - 日志使用有界队列和滚动文件数量上限；main 持有 worker guards，正常退出刷新，不通过泄漏 guard 维持后台线程。
 
 第二轮审查补充：传输 admission 通过 `TransferRequest` 与持久化 TaskType 核对连接/key/路径/方向，检查任务状态及安装互斥后才生成 lease；任务删除持有相同 store 锁。Failed 任务纳入恢复；未知读取错误保留窗口保护。偏好 merge 使用字段白名单和类型/范围校验。文件操作弹窗核对连接、目录和配置 revision；新建目录撤销仅删除 `.folder`。下载验证 HTTP range headers 并限制实际读取字节数。
+
+## 官网
+
+`website/` 是部署在 `r2browser.pwp.sh` 的独立 Svedocs 静态站点。截图脚本直接加载桌面端 `dist/`，只模拟 IPC 并拦截外部请求，官网只分发生成的图片。根页和 catch-all 共用 Site、DocsApp 与 landing 插槽。Cloudflare Worker 仅接管 `GET /api/releases`，通过 `catalog.ts` 读取公开渠道和版本资产，使用 `scripts/release-contract.mjs` 与发版脚本共享平台、版本和文件名校验。浏览器直接从 GitHub 下载。客户端不依赖站点可用性。Linux 手动更新命令 `open_update_release` 仅根据当前窗口待更新版本拼出固定仓库页面，不接受外部 URL。

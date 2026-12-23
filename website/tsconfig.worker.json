@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "strict": true, "module": "ESNext", "moduleResolution": "bundler",
+    "target": "ES2023", "lib": ["ES2023"], "types": ["@cloudflare/workers-types"],
+    "allowJs": true, "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true
+  },
+  "include": ["worker.ts"]
+}
